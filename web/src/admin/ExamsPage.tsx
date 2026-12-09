@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { adminApi, downloadCsv } from '../shared/api';
+import { adminApi } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
 import { statusLabel, statusTone } from '../shared/types';
-import { fmtScore, dateOnly, localInput, safeName } from '../shared/format';
+import { fmtScore, dateOnly } from '../shared/format';
 import { Card, Empty, Field, Modal, Pager, Pill, confirmDialog, toast } from '../shared/ui';
 
 const TYPE_LABEL: Record<string, string> = { radio: '单选题', multiple: '多选题', judge: '判断题', essay: '主观题' };
@@ -122,7 +122,7 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
   const [earliest, setEarliest] = useState((exam?.earliest || exam?.earliest_enter_at || '').slice(0, 16));
   const [latest, setLatest] = useState((exam?.latest || exam?.latest_enter_at || '').slice(0, 16));
   const [duration, setDuration] = useState(exam?.duration ?? exam?.duration_minutes ?? 30);
-  const [pass, setPass] = useState(exam?.pass ?? ((exam?.pass_score_x100 ?? settings.pass * 100) / 100) ?? settings.pass);
+  const [pass, setPass] = useState(exam?.pass ?? ((exam?.pass_score_x100 ?? settings.pass * 100) / 100));
   const [password, setPassword] = useState(exam?.password ?? exam?.unified_password ?? 'exam2026');
   const [notice, setNotice] = useState(exam?.notice || '');
   const [err, setErr] = useState('');

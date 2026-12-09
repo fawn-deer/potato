@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { examApi, getApiMode, setApiMode } from '../shared/api';
-import { clearExamLocal, getCandSid, getExamLocal, setCandSid, setExamLocal } from '../shared/session';
+import { clearExamLocal, getExamLocal, setExamLocal } from '../shared/session';
 import type { ExamEntryDTO, ExamSessionDTO, ExamPaperQuestion, ExamResultDTO } from '../shared/types';
 import { TYPE_LABEL } from '../shared/types';
 import { fmtClock, fmtDuration, fmtScore } from '../shared/format';
@@ -10,13 +10,12 @@ type Step = 'entry' | 'login' | 'notice' | 'answering' | 'sheet' | 'submitting' 
 
 export function ExamApp({ publicId }: { publicId?: string }) {
   const [step, setStep] = useState<Step>('entry');
-  const [ulid, setUlid] = useState<string>(publicId || '');
+  const ulid = publicId || '';
   const [entry, setEntry] = useState<ExamEntryDTO | null>(null);
   const [session, setSession] = useState<ExamSessionDTO | null>(null);
   const [noticeItems, setNoticeItems] = useState<string[]>([]);
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
   const [err, setErr] = useState('');
   const [questions, setQuestions] = useState<ExamPaperQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string[] | string>>({});
@@ -24,6 +23,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   const [idx, setIdx] = useState(0);
   const [remain, setRemain] = useState(0);
   const [switches, setSwitches] = useState(0);
+
   const [result, setResult] = useState<ExamResultDTO | null>(null);
   const [submitType, setSubmitType] = useState<'manual' | 'timeout'>('manual');
   const [mode, setMode] = useState(getApiMode());
@@ -92,7 +92,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     const local = getExamLocal();
     examApi.login({ public_id: ulid, account: account.trim(), password, attempt_id: local?.attemptId } as any).run()
       .then(s => {
-        setSession(s); setName(s.name); setSwitches(s.switches || 0);
+        setSession(s); setSwitches(s.switches || 0);
         if (s.finished) {
           examApi.result().run().then(r => { setResult(r); setStep('result'); }).catch(() => setStep('result'));
           return;
@@ -170,7 +170,6 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   }
 
   const answeredCount = questions.filter(q => isAnswered(q, answers[q.item_public_id])).length;
-  const unanswered = questions.length - answeredCount;
   const cur = questions[idx];
 
   return (
@@ -210,7 +209,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           </div>}
           {step === 'answering' && cur && <div>
             <div className="h5-head">
-              <div className="t">{entry?.name || session?.exam_name}</div><div className="s">{entry?.session_name || session?.session_name}</div>
+              <div className="t">{entry?.name || session?.exam_name}</div><div className="s">{entry?.session_name || session?.session_name}{switches > 0 ? ` · 切屏 ${switches} 次` : ''}</div>
               <div className="timer-row">
                 <span className={'timer' + (remain <= 300 ? ' low' : '')}>{fmtClock(remain)}</span>
                 <span className="prog">已答 {answeredCount} / {questions.length} · 第 {idx + 1} 题</span>
@@ -295,7 +294,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   function setAnswerReset() { setAnswers({}); setMarked({}); setIdx(0); setQuestions([]); }
 }
 
-function isAnswered(q: ExamPaperQuestion, a: string[] | string | undefined): boolean {
+function isAnswered(_q: ExamPaperQuestion, a: string[] | string | undefined): boolean {
   if (a == null) return false;
   return Array.isArray(a) ? a.length > 0 : String(a).trim().length > 0;
 }

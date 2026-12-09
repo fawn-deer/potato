@@ -231,4 +231,22 @@ rust_xlsxwriter 0.105.0 / qrcode 0.15.0 / image 0.25.10 / fs2 0.4.3。
 - 测试 agent：`crates/*/tests/**` 或根 `tests/**`（独立文件，不覆盖实现）
 - 审查 agent：只读，产出报告到 `.agents/review-report.md`
 
-任何一方不得修改他人的目录、`docs/INTEGRATION_CONTRACT.md`、根 `Cargo.toml`。
+## 8. 代码规范（所有 agent 必须遵守）
+
+### 8.1 模型字段必须有注释
+- 每一个模型/结构体（DTO、实体、领域结构、枚举）的**每个字段**都必须有文档注释（`///`），说明该字段的含义、取值范围与单位。
+- 枚举的每个变体也要有注释。
+- 例外：`struct` 的私有实现细节字段仍建议注释；公开 API 的字段强制要求。
+
+### 8.2 枚举字段必须用枚举类型
+- 表示有限取值集合的字段（题型 `radio/multiple/judge/essay`、难度 `easy/medium/hard`、考试状态 0~5、卷面条目 `fixed/random/adhoc`、判分策略 `no_partial/partial`、答卷状态、提交方式 `manual/timeout` 等）禁止用裸 `String`/`i32` 表示，必须定义 Rust `enum` 并 `#[derive(Serialize, Deserialize)]`（字符串枚举用 `#[serde(rename_all = "snake_case")]` 等）。
+- DB 层实体可用整数/字符串（受 sea-orm 映射约束），但对外 DTO 与 core 领域结构必须用枚举；在 DTO ↔ DB 边界做转换。
+- 枚举需实现从/到字符串的转换，供 serde 与 DB 列互转。
+
+### 8.3 注释只写事实
+- 代码注释（含文档注释、行内注释、测试注释）**只描述代码本身的事实**：这个字段/函数是什么、做什么、为什么这样实现、输入输出契约。
+- **禁止**在注释里出现：`Spec §x`、`契约 §x`、`审查`、`Ruling`、`修复`、`改为`、`之前`、`现在`、`新增`、`原实现`、`坏路径 N` 等与文档章节或变更历史关联的表述。
+- 测试名可以描述被测行为（如 `multi_select_partial_half_score`），但测试内注释同样只写事实。
+- 模块级 `//!` 注释只描述模块职责，不引用任何外部文档编号。
+
+> 说明：上述规范自即日起生效；已完成的代码需按此整改，进行中的代码从现在起遵守。

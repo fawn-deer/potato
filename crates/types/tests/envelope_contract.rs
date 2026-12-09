@@ -17,11 +17,9 @@ fn api_envelope_ok_serializes_code_message_data() {
 }
 
 #[test]
-fn api_envelope_ok_free_function_is_missing_contract_deviation() {
-    // 契约 §2.7 声明 `pub fn ok<T>(data: T) -> ApiEnvelope<T>` 自由函数，
-    // 当前 controller 实现仅提供关联函数 `ApiEnvelope::ok`。此处用关联函数锁定等价语义，
-    // 并在报告中记录契约偏差（测试 agent 不修改 src/）。
-    let env = ApiEnvelope::ok(json!({ "submitted": true }));
+fn api_envelope_ok_free_function() {
+    // 契约 §2.7：`pub fn ok<T>(data: T) -> ApiEnvelope<T>` 自由函数。
+    let env = potato_types::ok(json!({ "submitted": true }));
     assert_eq!(env.code, 0);
     assert_eq!(env.message, "ok");
     assert_eq!(

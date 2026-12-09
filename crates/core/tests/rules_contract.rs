@@ -56,7 +56,7 @@ fn can_enter_rejects_now_before_inverted_window() {
     // 实现不单独校验 earliest >= latest；此时 now < earliest，按越界返回 40901。
     // 真正的窗口合法性校验由发布流程负责（Spec §8.2）。
     let now = Utc::now();
-    let err = can_enter(&now, &now + Duration::hours(2), &now + Duration::hours(1)).unwrap_err();
+    let err = can_enter(&now, &(now + Duration::hours(2)), &(now + Duration::hours(1))).unwrap_err();
     assert_eq!(err.code(), 40901);
 }
 

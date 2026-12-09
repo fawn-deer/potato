@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../shared/api';
 import type { SettingsDTO, AdminDTO, AuditLogDTO } from '../shared/types';
-import { Field, Modal, Pill, confirmDialog, toast } from '../shared/ui';
+import { Field, Modal, Pill, toast } from '../shared/ui';
 
 export function SettingsPage() {
   const [settings, setSettings] = useState<SettingsDTO | null>(null);

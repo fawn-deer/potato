@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { adminApi, getApiMode, setApiMode } from '../shared/api';
 import { getAdminSid, setAdminSid, clearAdminSid } from '../shared/session';
-import { Field, Modal, toast } from '../shared/ui';
-import type { Page as PageType, ExamDTO } from '../shared/types';
+import { Field, toast } from '../shared/ui';
+import type { ExamDTO } from '../shared/types';
 import { ExamsPage } from './ExamsPage';
 import { BankPage } from './BankPage';
 import { PaperPage } from './PaperPage';

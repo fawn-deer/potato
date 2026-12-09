@@ -302,7 +302,7 @@ mod tests {
         }
     }
 
-    fn config(renew_interval: Duration, phase_delay: Duration) -> JobSchedulerConfig {
+    fn config(renew_interval: Duration) -> JobSchedulerConfig {
         JobSchedulerConfig {
             round_interval: Duration::from_secs(60),
             lease_ttl: Duration::from_secs(60),
@@ -314,7 +314,7 @@ mod tests {
     #[tokio::test]
     async fn three_rounds_call_phases_in_order() {
         let ctx = Arc::new(MockContext::default());
-        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60), Duration::ZERO));
+        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
         for _ in 0..3 {
             let outcome = scheduler.run_once().await.unwrap();
             assert!(outcome.ran);
@@ -338,7 +338,7 @@ mod tests {
         *ctx.renew_ok.lock().unwrap() = Some(false);
         let scheduler = JobScheduler::with_config(
             ctx.clone(),
-            config(Duration::from_millis(10), Duration::from_millis(60)),
+            config(Duration::from_millis(10)),
         );
         let outcome = scheduler.run_once().await.unwrap();
         assert!(outcome.ran);
@@ -357,7 +357,7 @@ mod tests {
     async fn lock_contention_skips_all_phases() {
         let ctx = Arc::new(MockContext::default());
         *ctx.acquire_ok.lock().unwrap() = Some(false);
-        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60), Duration::ZERO));
+        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
         let outcome = scheduler.run_once().await.unwrap();
         assert!(!outcome.ran);
         assert!(!outcome.aborted);
@@ -372,7 +372,7 @@ mod tests {
         });
         let scheduler = JobScheduler::with_config(
             ctx.clone(),
-            config(Duration::from_millis(10), Duration::from_millis(40)),
+            config(Duration::from_millis(10)),
         );
         let outcome = scheduler.run_once().await.unwrap();
         assert!(outcome.ran);

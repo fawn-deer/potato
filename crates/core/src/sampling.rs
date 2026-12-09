@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
+/// 对外标识：26 位 ULID（非内部自增 id）；下发考生前必须经 `to_public` 剥离答案字段。
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenQuestion {
     pub public_id: String,
@@ -28,6 +29,65 @@ pub struct FrozenOption {
     pub is_correct: bool,
 }
 
+/// 候选安全视图：下发考生端 / 预览用，绝不含 answer / is_correct / analysis。
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct PublicQuestion {
+    pub public_id: String,
+    pub qtype: String,
+    pub stem: String,
+    pub options: Vec<PublicOption>,
+    pub score_x100: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct PublicOption {
+    pub label: String,
+    pub content: String,
+}
+
+/// 冻结题 → 候选安全视图（剥离所有答案字段）；api 下发考生 / 预览前必须调用。
+pub fn to_public(q: &FrozenQuestion) -> PublicQuestion {
+    PublicQuestion {
+        public_id: q.public_id.clone(),
+        qtype: q.qtype.clone(),
+        stem: q.stem.clone(),
+        options: q
+            .options
+            .iter()
+            .map(|o| PublicOption {
+                label: o.label.clone(),
+                content: o.content.clone(),
+            })
+            .collect(),
+        score_x100: q.score_x100,
+    }
+}
+
+/// 预览视图（Spec §8.10）：随机规则以占位描述返回，不含具体抽到的题目与答案。
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct PaperPreview {
+    pub items: Vec<PreviewItem>,
+    pub total_score_x100: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct PreviewItem {
+    /// fixed / adhoc / random
+    pub kind: String,
+    pub index_from: i64,
+    pub index_to: i64,
+    pub qtype: String,
+    pub score_x100: i64,
+    /// fixed / adhoc 才有值
+    pub question: Option<PublicQuestion>,
+    pub bank_name: Option<String>,
+    pub difficulty: Option<String>,
+    /// random 规则字段
+    pub count: i64,
+    pub per_score_x100: i64,
+    pub pool_size: i64,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenPart {
     /// fixed / random / adhoc
@@ -38,6 +98,10 @@ pub struct FrozenPart {
     pub per_score_x100: i64,
     /// random 抽取数量
     pub count: i64,
+    /// 随机规则字段（与 Spec §5.5 JSON 对齐）：bank_id=None 表示全部题库
+    pub bank_id: Option<i64>,
+    pub question_type: Option<String>,
+    pub difficulty: Option<String>,
     /// fixed / adhoc
     pub question: Option<FrozenQuestion>,
     /// random 候选池
@@ -76,7 +140,11 @@ impl DeterministicRng {
             hash = hash.wrapping_mul(0x100_0000_01b3);
         }
         // xorshift 要求非零状态
-        let state = if hash == 0 { 0x9e37_79b9_7f4a_7c15 } else { hash };
+        let state = if hash == 0 {
+            0x9e37_79b9_7f4a_7c15
+        } else {
+            hash
+        };
         Self { state }
     }
 
@@ -136,6 +204,75 @@ fn part_qtype(part: &FrozenPart) -> &str {
             .as_ref()
             .map(|q| q.qtype.as_str())
             .unwrap_or("unknown"),
+    }
+}
+
+/// 构建卷面预览（Spec §8.10）：随机规则返回占位描述，不展示具体题目与答案，
+/// 也不触发抽题 / 写入答卷。固定题与自建题展示安全视图（不含答案与解析）。
+pub fn preview_paper(paper: &FrozenPaper) -> PaperPreview {
+    let mut parts: Vec<&FrozenPart> = paper.parts.iter().collect();
+    parts.sort_by_key(|p| p.sort);
+
+    let mut items: Vec<PreviewItem> = Vec::new();
+    let mut index = 1i64;
+    for part in parts {
+        match part.kind.trim().to_ascii_lowercase().as_str() {
+            "fixed" | "adhoc" => {
+                let qtype = part
+                    .question
+                    .as_ref()
+                    .map(|q| q.qtype.clone())
+                    .unwrap_or_default();
+                let question = part.question.as_ref().map(to_public);
+                items.push(PreviewItem {
+                    kind: part.kind.clone(),
+                    index_from: index,
+                    index_to: index,
+                    qtype,
+                    score_x100: part.score_x100,
+                    question,
+                    bank_name: None,
+                    difficulty: part.difficulty.clone().or_else(|| {
+                        part.question
+                            .as_ref()
+                            .map(|q| q.difficulty.clone())
+                            .filter(|d| !d.is_empty())
+                    }),
+                    count: 1,
+                    per_score_x100: part.score_x100,
+                    pool_size: 0,
+                });
+                index += 1;
+            }
+            "random" => {
+                let qtype = part
+                    .question_type
+                    .clone()
+                    .or_else(|| part.pool.first().map(|q| q.qtype.clone()))
+                    .unwrap_or_default();
+                let count = part.count.max(0);
+                items.push(PreviewItem {
+                    kind: part.kind.clone(),
+                    index_from: index,
+                    index_to: index + count - 1,
+                    qtype,
+                    score_x100: part.per_score_x100,
+                    question: None,
+                    bank_name: part.bank_id.map(|id| format!("题库 {}", id)),
+                    difficulty: part.difficulty.clone(),
+                    count,
+                    per_score_x100: part.per_score_x100,
+                    pool_size: part.pool.len() as i64,
+                });
+                index += count;
+            }
+            _ => {}
+        }
+    }
+
+    PaperPreview {
+        items,
+        total_score_x100: paper.total_score_x100,
     }
 }
 
@@ -320,6 +457,9 @@ mod tests {
             score_x100: score,
             per_score_x100: 0,
             count: 0,
+            bank_id: None,
+            question_type: None,
+            difficulty: None,
             question: Some(q(qtype, label)),
             pool: vec![],
             sort,
@@ -332,6 +472,9 @@ mod tests {
             score_x100: 0,
             per_score_x100: per_score,
             count,
+            bank_id: None,
+            question_type: None,
+            difficulty: None,
             question: None,
             pool: (0..pool_size)
                 .map(|i| q("radio", &format!("r{}", i)))
@@ -393,7 +536,10 @@ mod tests {
     #[test]
     fn sample_respects_sort_and_shuffle_switches() {
         // Spec §8.1 乱序开关：题目乱序覆盖自定义顺序，选项乱序不影响答案标签
-        let mut p = paper(vec![fixed(2, "radio", "f2", 1000), fixed(1, "radio", "f1", 1000)], 2000);
+        let mut p = paper(
+            vec![fixed(2, "radio", "f2", 1000), fixed(1, "radio", "f1", 1000)],
+            2000,
+        );
         let ordered = sample_paper(&p, "A001").unwrap();
         assert_eq!(ordered[0].stem, "题干 f1");
 
@@ -411,7 +557,10 @@ mod tests {
     #[test]
     fn validate_paper_ok_and_total_mismatch() {
         // Spec §8.1 组卷校验
-        let p = paper(vec![fixed(1, "radio", "f1", 2000), random_part(2, 5, 2, 1000)], 4000);
+        let p = paper(
+            vec![fixed(1, "radio", "f1", 2000), random_part(2, 5, 2, 1000)],
+            4000,
+        );
         assert!(validate_paper(&p).is_ok());
         let bad = paper(vec![fixed(1, "radio", "f1", 2000)], 9999);
         assert_eq!(
@@ -446,5 +595,84 @@ mod tests {
         assert_eq!(stat.total_score_x100, 7000);
         assert_eq!(stat.counts.get("radio"), Some(&4));
         assert_eq!(stat.counts.get("essay"), Some(&1));
+    }
+
+    #[test]
+    fn to_public_strips_all_answer_fields() {
+        // 契约 §2.3：to_public 剥离 answer / is_correct / analysis
+        let mut original = q("multiple", "q1");
+        original.answer = vec!["A".into(), "C".into()];
+        original.analysis = "机密解析".into();
+        original.options[0].is_correct = true;
+        let public = to_public(&original);
+        assert_eq!(public.public_id, original.public_id);
+        assert_eq!(public.qtype, "multiple");
+        assert_eq!(public.stem, original.stem);
+        assert_eq!(public.score_x100, original.score_x100);
+        assert_eq!(public.options.len(), original.options.len());
+        // 序列化结果不含任何答案字段
+        let json = serde_json::to_string(&public).unwrap();
+        assert!(!json.contains("is_correct"));
+        assert!(!json.contains("answer"));
+        assert!(!json.contains("analysis"));
+        assert!(!json.contains("机密解析"));
+    }
+
+    #[test]
+    fn preview_paper_random_items_have_no_question_or_answers() {
+        // 契约 §2.3 / Spec §8.10：随机项为占位，question=None，不含答案
+        let mut fixed_q = q("radio", "f1");
+        fixed_q.answer = vec!["A".into()];
+        fixed_q.analysis = "解析".into();
+        let fixed_part = FrozenPart {
+            kind: "fixed".into(),
+            score_x100: 2000,
+            per_score_x100: 0,
+            count: 0,
+            bank_id: None,
+            question_type: None,
+            difficulty: None,
+            question: Some(fixed_q),
+            pool: vec![],
+            sort: 1,
+        };
+        let random_part = FrozenPart {
+            kind: "random".into(),
+            score_x100: 0,
+            per_score_x100: 1000,
+            count: 3,
+            bank_id: Some(7),
+            question_type: Some("radio".into()),
+            difficulty: Some("medium".into()),
+            question: None,
+            pool: vec![q("radio", "r1"), q("radio", "r2"), q("radio", "r3")],
+            sort: 2,
+        };
+        let p = paper(vec![fixed_part, random_part], 5000);
+        let preview = preview_paper(&p);
+        assert_eq!(preview.total_score_x100, 5000);
+        assert_eq!(preview.items.len(), 2);
+
+        // 固定题：展示安全视图，索引 1..=1
+        assert_eq!(preview.items[0].kind, "fixed");
+        assert_eq!(preview.items[0].index_from, 1);
+        assert_eq!(preview.items[0].index_to, 1);
+        assert!(preview.items[0].question.is_some());
+
+        // 随机题：占位描述，question=None，索引 2..=4，规则字段完整
+        let r = &preview.items[1];
+        assert_eq!(r.kind, "random");
+        assert_eq!(r.question, None, "随机项不得携带具体题目");
+        assert_eq!(r.index_from, 2);
+        assert_eq!(r.index_to, 4);
+        assert_eq!(r.count, 3);
+        assert_eq!(r.per_score_x100, 1000);
+        assert_eq!(r.pool_size, 3);
+        assert_eq!(r.bank_name.as_deref(), Some("题库 7"));
+        assert_eq!(r.difficulty.as_deref(), Some("medium"));
+        // 整体序列化不得泄漏答案 / 解析
+        let json = serde_json::to_string(&preview).unwrap();
+        assert!(!json.contains("analysis"));
+        assert!(!json.contains("is_correct"));
     }
 }

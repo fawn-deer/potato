@@ -45,9 +45,7 @@ fn same_set(a: &[String], b: &[String]) -> bool {
 
 /// answer 非空、是 correct 的真子集，且不含任何错选项。
 fn is_missing_only(answer: &[String], correct: &[String]) -> bool {
-    !answer.is_empty()
-        && answer.len() < correct.len()
-        && answer.iter().all(|x| correct.contains(x))
+    !answer.is_empty() && answer.len() < correct.len() && answer.iter().all(|x| correct.contains(x))
 }
 
 /// 判分纯函数；`score_x100` 传入题目满分；`multi_strategy` 为 `no_partial` / `partial`。
@@ -64,9 +62,8 @@ pub fn score_objective(
         return Ok(None);
     }
 
-    let kind = objective_kind(question_type).ok_or_else(|| {
-        AppError::BadRequest(format!("未知题型: {}", question_type))
-    })?;
+    let kind = objective_kind(question_type)
+        .ok_or_else(|| AppError::BadRequest(format!("未知题型: {}", question_type)))?;
 
     let score = match kind {
         ObjectiveKind::Exact => {
@@ -138,8 +135,14 @@ mod tests {
     fn multiple_no_partial_all_correct_or_zero() {
         // Spec §14 判分：no_partial 策略
         assert_eq!(
-            score_objective("multiple", &s(&["A", "C"]), &s(&["C", "A"]), 3000, "no_partial")
-                .unwrap(),
+            score_objective(
+                "multiple",
+                &s(&["A", "C"]),
+                &s(&["C", "A"]),
+                3000,
+                "no_partial"
+            )
+            .unwrap(),
             Some(3000),
             "全对忽略顺序满分"
         );
@@ -150,8 +153,14 @@ mod tests {
         );
         // 含错选 → 0
         assert_eq!(
-            score_objective("multiple", &s(&["A", "C"]), &s(&["A", "B"]), 3000, "no_partial")
-                .unwrap(),
+            score_objective(
+                "multiple",
+                &s(&["A", "C"]),
+                &s(&["A", "B"]),
+                3000,
+                "no_partial"
+            )
+            .unwrap(),
             Some(0)
         );
     }
@@ -170,7 +179,14 @@ mod tests {
             "错选 0 分"
         );
         assert_eq!(
-            score_objective("multiple", &s(&["A", "C"]), &s(&["A", "C"]), 3000, "partial").unwrap(),
+            score_objective(
+                "multiple",
+                &s(&["A", "C"]),
+                &s(&["A", "C"]),
+                3000,
+                "partial"
+            )
+            .unwrap(),
             Some(3000),
             "全对满分"
         );

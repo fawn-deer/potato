@@ -23,7 +23,9 @@ fn fmt_score(x100: i64) -> String {
 /// 按 Spec §8.11 顺序统计题型计数（仅列非 0 项）。
 fn type_counts(stat: &PaperStat) -> Vec<(&'static str, i64)> {
     let get = |keys: &[&str]| -> i64 {
-        keys.iter().map(|k| stat.counts.get(*k).copied().unwrap_or(0)).sum()
+        keys.iter()
+            .map(|k| stat.counts.get(*k).copied().unwrap_or(0))
+            .sum()
     };
     let radio = get(&["radio", "single", "single_choice"]);
     let multiple = get(&["multiple", "multi", "checkbox", "multiple_choice"]);
@@ -73,7 +75,11 @@ pub fn build_notice_items(input: &NoticeInput) -> Vec<String> {
 
     // 4. 多选判分（仅当有多选题）
     if has_multiple {
-        let rule = if input.multi_score_strategy.trim().eq_ignore_ascii_case("partial") {
+        let rule = if input
+            .multi_score_strategy
+            .trim()
+            .eq_ignore_ascii_case("partial")
+        {
             "少选得半分，错选不得分"
         } else {
             "少选、错选均不得分"
@@ -171,10 +177,7 @@ mod tests {
             no_partial[4],
             "主观题由管理员人工阅卷，阅完才能看到最终总分。"
         );
-        assert_eq!(
-            no_partial[7],
-            "本场不开放考生查分，成绩由管理员统一发布。"
-        );
+        assert_eq!(no_partial[7], "本场不开放考生查分，成绩由管理员统一发布。");
 
         let partial = build_notice_items(&input(&s, "partial", true, ""));
         assert_eq!(partial[3], "多选题判分：少选得半分，错选不得分。");

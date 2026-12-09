@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../shared/api';
-import type { PaperDTO, PaperPartDTO, QuestionDTO, Page as PageType, BankDTO } from '../shared/types';
+import type { PaperDTO, PaperPartDTO, QuestionDTO, OptionDTO, Page as PageType, BankDTO } from '../shared/types';
 import { TYPE_LABEL, DIFF_LABEL } from '../shared/types';
 import { fmtScore } from '../shared/format';
 import { Field, Modal, Pager, Pill, Empty, confirmDialog, toast } from '../shared/ui';
@@ -108,7 +108,6 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
   }, []);
 
   const total = partsTotal(parts);
-  const bankName = (id?: string | number | null) => id ? banks.find(b => String(b.id) === String(id))?.name || '未分类' : '全部题库';
   const getQ = (id?: string | number) => questions.find(q => String(q.id) === String(id || ''));
   const reindex = (ps: PaperPartDTO[]) => ps.map((p, i) => ({ ...p, sort: i + 1 }));
   const update = (i: number, patch: Partial<PaperPartDTO>) => setParts(prev => prev.map((p, j) => j === i ? { ...p, ...patch } : p));
@@ -154,7 +153,7 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
               {pt.kind === 'random' ? '随机规则' : pt.kind === 'fixed' ? '固定题' : '自建题'}
             </Pill>
             {pt.kind === 'random'
-              ? <span>从题库抽取 {pt.count} 道 · 共 {fmtScore(Number(pt.count || 0) * Number(pt.per_score ?? pt.perScore || 0))} 分</span>
+              ? <span>从题库抽取 {pt.count} 道 · 共 {fmtScore(Number(pt.count || 0) * Number((pt.per_score ?? pt.perScore) || 0))} 分</span>
               : <><span>{q?.type ? TYPE_LABEL[q.type] : '题目'}</span>
                 <span className="spacer" />
                 <span className="pv-score">分值 <input type="number" min={0} value={score} onChange={e => {
@@ -275,7 +274,7 @@ function QuestionPicker({ mode, currentId, questions, banks, onClose, onConfirm 
 }
 
 function AdhocEditor({ question, onClose, onSave }: { question: QuestionDTO; onClose: () => void; onSave: (q: QuestionDTO) => void }) {
-  const [type, setType] = useState(question.type || 'radio');
+  const [type, setType] = useState<string>(question.type || 'radio');
   const [score, setScore] = useState(question.score || 10);
   const [stem, setStem] = useState(question.stem || '');
   const [options, setOptions] = useState<OptionDTO[]>((question.options || []).length ? question.options.map(o => ({ ...o })) : [{ k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false }]);
@@ -295,7 +294,7 @@ function AdhocEditor({ question, onClose, onSave }: { question: QuestionDTO; onC
           if (options.some(o => !o.content.trim())) { setErr('选项内容不能为空'); return; }
           if (!options.some(o => o.correct)) { setErr('请设置正确答案'); return; }
         }
-        onSave({ ...question, type, score, stem, options: type === 'essay' ? [] : options });
+        onSave({ ...question, type: type as any, score, stem, options: type === 'essay' ? [] : options });
       }}>确定</button></>}>
     <div className="form-grid">
       <Field label="题型"><select value={type} onChange={e => changeType(e.target.value)}>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select></Field>

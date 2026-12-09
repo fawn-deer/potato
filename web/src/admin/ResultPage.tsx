@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { adminApi, downloadCsv } from '../shared/api';
-import type { ExamDTO, ResultsDTO, ResultDTO, QuestionStatDTO, SheetDTO } from '../shared/types';
+import type { ExamDTO, ResultsDTO, QuestionStatDTO, SheetDTO } from '../shared/types';
 import { fmtScore, safeName } from '../shared/format';
-import { Card, Empty, Field, Modal, Pager, Pill, toast } from '../shared/ui';
+import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
 
 export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void }) {
   const [page, setPage] = useState(1), [size, setSize] = useState(10);

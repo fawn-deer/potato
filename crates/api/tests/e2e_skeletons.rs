@@ -143,7 +143,7 @@ fn bad_06_other_device_kicks_previous() {
 #[ignore = "需要注入判分失败"]
 fn bad_07_score_failed_then_rescore() {
     let _ = config();
-    todo!("连续 3 次判分失败后状态=score_failed；POST /api/admin/sheets/{id}/rescore 后恢复")
+    todo!("连续 3 次判分失败后状态=score_failed；POST /api/admin/sheets/{{id}}/rescore 后恢复")
 }
 
 /// 8. 用自增 id 或伪造 ULID 访问考生端接口 → 40401。
@@ -175,7 +175,7 @@ fn bad_10_ended_exam_login_rejected() {
 #[ignore = "需要补考流程"]
 fn bad_11_retake_invalidates_old_sheet() {
     let _ = config();
-    todo!("POST /api/admin/exams/{id}/candidates/{cid}/retake 后旧 sheet 不可用，重新登录生成新 sheet")
+    todo!("POST /api/admin/exams/{{id}}/candidates/{{cid}}/retake 后旧 sheet 不可用，重新登录生成新 sheet")
 }
 
 /// 12. 关闭查分后成绩单是否泄漏分数 → /api/exam/result 不含分数。
@@ -199,7 +199,7 @@ fn bad_13_frozen_template_unchanged() {
 #[ignore = "需要被引用的试卷"]
 fn bad_14_edit_referenced_paper_conflict() {
     let _ = config();
-    todo!("PUT /api/admin/papers/{id} 对非草稿引用的试卷断言 code=40902")
+    todo!("PUT /api/admin/papers/{{id}} 对非草稿引用的试卷断言 code=40902")
 }
 
 /// 15. 已开始考试尝试更换 paper_id → 拒绝。
@@ -207,7 +207,7 @@ fn bad_14_edit_referenced_paper_conflict() {
 #[ignore = "需要已开始场次"]
 fn bad_15_change_paper_id_rejected() {
     let _ = config();
-    todo!("PUT /api/admin/exams/{id} 带 paper_id 断言被拒绝（40001/40901）")
+    todo!("PUT /api/admin/exams/{{id}} 带 paper_id 断言被拒绝（40001/40901）")
 }
 
 /// 16. 考试预览随机规则标「随机」且不展示具体题目、不含答案。

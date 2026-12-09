@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../shared/api';
-import type { ExamDTO, GradingDTO, GradingPersonDTO, GradingQuestionDTO, SheetDTO } from '../shared/types';
+import type { ExamDTO, GradingDTO, GradingQuestionDTO, SheetDTO } from '../shared/types';
 import { fmtScore } from '../shared/format';
-import { Card, Empty, Field, Modal, Pager, Pill, confirmDialog, toast } from '../shared/ui';
+import { Card, Empty, Field, Modal, Pager, Pill, toast } from '../shared/ui';
 
 export function GradingPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void }) {
   const [mode, setMode] = useState<'person' | 'question'>('person');
@@ -122,7 +122,7 @@ function GradeSheetModal({ exam, account, onClose, onSaved }: { exam: ExamDTO; a
         <div style={{ background: '#fafbfd', border: '1px solid var(--line)', borderRadius: 10, padding: 12, fontSize: 13.5, lineHeight: 1.75, minHeight: 60 }}>
           {String(i.answer || '') || <span className="muted">未作答</span>}
         </div>
-        <Field label="本题得分"><input type="number" min={0} max={i.score} value={scores[i.item_public_id] ?? ''} onChange={e => setScores(prev => ({ ...prev, [i.item_public_id]: e.target.value }))} style={{ maxWidth: 200 }} /></Field>
+        <Field label="本题得分"><input type="number" min={0} max={i.score ?? undefined} value={scores[i.item_public_id] ?? ''} onChange={e => setScores(prev => ({ ...prev, [i.item_public_id]: e.target.value }))} style={{ maxWidth: 200 }} /></Field>
       </div>)}
       {!essays.length && <Empty>该答卷没有主观题，可直接出分</Empty>}
       {err && <div className="err-line show">{err}</div>}

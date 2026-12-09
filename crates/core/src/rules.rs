@@ -83,12 +83,7 @@ mod tests {
         let latest = dt("2026-12-09 09:30:00");
         assert!(can_enter(&earliest, &earliest, &latest).is_ok());
         assert!(can_enter(&latest, &earliest, &latest).is_ok());
-        assert!(can_enter(
-            &dt("2026-12-09 09:15:00"),
-            &earliest,
-            &latest
-        )
-        .is_ok());
+        assert!(can_enter(&dt("2026-12-09 09:15:00"), &earliest, &latest).is_ok());
     }
 
     #[test]
@@ -96,18 +91,8 @@ mod tests {
         // Spec §14 坏路径 10：未到时间 / 已结束场次不可进入
         let earliest = dt("2026-12-09 09:00:00");
         let latest = dt("2026-12-09 09:30:00");
-        assert!(can_enter(
-            &dt("2026-12-09 08:59:59"),
-            &earliest,
-            &latest
-        )
-        .is_err());
-        assert!(can_enter(
-            &dt("2026-12-09 09:30:01"),
-            &earliest,
-            &latest
-        )
-        .is_err());
+        assert!(can_enter(&dt("2026-12-09 08:59:59"), &earliest, &latest).is_err());
+        assert!(can_enter(&dt("2026-12-09 09:30:01"), &earliest, &latest).is_err());
     }
 
     #[test]
