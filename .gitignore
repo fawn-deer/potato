@@ -7,3 +7,4 @@ node_modules/
 *.db-wal
 deploy/config*.toml
 /data-dev
+*.db.lock

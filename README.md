@@ -17,6 +17,8 @@
 ## 运行配置
 
 ```bash
+# 开发：构建后使用 deploy/config.dev.toml 启动
+just run
 # 不传配置时使用内置默认值（standalone + SQLite，库文件为当前目录 exam.db）
 ./target/debug/server
 # 也可传入自定义 TOML 配置路径

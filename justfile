@@ -11,6 +11,10 @@ schema:
 build: schema
     cargo build --workspace
 
+[doc("构建后使用 deploy/config.dev.toml 启动开发服务")]
+run: build
+    ./target/debug/server ./deploy/config.dev.toml
+
 [doc("生成 schema 后运行 workspace 全部测试")]
 test: schema
     cargo test --workspace
