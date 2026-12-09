@@ -283,3 +283,10 @@ td b{color:var(--ink);font-weight:600}
   .phone{width:100%;max-width:390px;height:auto;min-height:720px;box-shadow:none;border-radius:0;border:1px solid var(--line)}
   .form-grid{grid-template-columns:1fr}
 }
+
+/* ---------- antd 组件最小适配 ---------- */
+.modal-title h3{margin:0;font-size:16px;color:var(--ink)}
+.modal-title p{margin:4px 0 0;color:var(--ink-3);font-size:12.5px;font-weight:400}
+.pager.pager-antd{justify-content:flex-end}
+.stat-card .ant-statistic-title{font-size:12.5px;color:var(--ink-3);margin-bottom:2px}
+.stat-card .ant-statistic-content{font-size:24px;font-weight:700;color:var(--ink);line-height:1.25}

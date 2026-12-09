@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { AdminApp } from './admin/AdminApp';
-import { InitPage } from './admin/InitPage';
-import { LoginPage } from './admin/LoginPage';
+import React, { Suspense, useState } from 'react';
 import { ExamApp } from './exam/ExamApp';
-import { ToastHost } from './shared/ui';
 import './shared/styles.css';
+
+// 管理端按路由懒加载：antd 只随管理端 chunk 下载，考生端 H5 首包保持轻量。
+const AntdRoot = React.lazy(() => import('./shared/antd').then(m => ({ default: m.AntdRoot })));
+const AdminApp = React.lazy(() => import('./admin/AdminApp').then(m => ({ default: m.AdminApp })));
+const LoginPage = React.lazy(() => import('./admin/LoginPage').then(m => ({ default: m.LoginPage })));
+const InitPage = React.lazy(() => import('./admin/InitPage').then(m => ({ default: m.InitPage })));
 
 /** 路由：初始化向导 / 管理端登录 / 管理端 / 考生端 H5。考生链接 /e/{ULID}，本机开发用 #/e/{ULID}。 */
 function route(): { mode: 'admin' | 'init' | 'login' | 'exam'; publicId?: string } {
@@ -18,6 +20,14 @@ function route(): { mode: 'admin' | 'init' | 'login' | 'exam'; publicId?: string
   return { mode: 'admin' };
 }
 
+function BootFallback() {
+  return (
+    <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-3)', fontSize: 13.5 }}>
+      页面加载中…
+    </div>
+  );
+}
+
 export default function App() {
   const [r, setR] = useState(route);
   React.useEffect(() => {
@@ -25,13 +35,14 @@ export default function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  if (r.mode === 'exam') return <ExamApp publicId={r.publicId} />;
   return (
-    <>
-      {r.mode === 'login' && <LoginPage />}
-      {r.mode === 'init' && <InitPage />}
-      {r.mode === 'admin' && <AdminApp />}
-      {r.mode === 'exam' && <ExamApp publicId={r.publicId} />}
-      <ToastHost />
-    </>
+    <Suspense fallback={<BootFallback />}>
+      <AntdRoot>
+        {r.mode === 'login' && <LoginPage />}
+        {r.mode === 'init' && <InitPage />}
+        {r.mode === 'admin' && <AdminApp />}
+      </AntdRoot>
+    </Suspense>
   );
 }

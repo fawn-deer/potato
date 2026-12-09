@@ -4,7 +4,7 @@ import { clearExamLocal, getExamLocal, setCandSid, setExamLocal } from '../share
 import type { ExamEntryDTO, ExamSessionDTO, ExamPaperQuestion, ExamResultDTO } from '../shared/types';
 import { TYPE_LABEL } from '../shared/types';
 import { fmtClock, fmtDuration, fmtScore } from '../shared/format';
-import { toast } from '../shared/ui';
+import { toast } from '../shared/notify';
 
 /** 考生端当前所处步骤。 */
 type Step = 'entry' | 'login' | 'notice' | 'answering' | 'sheet' | 'submitting' | 'saved' | 'result' | 'noexam';
