@@ -113,10 +113,12 @@ export function BankPage() {
         </div>
       </div>
 
-      <Row gutter={16}>
-        <Col xs={24} lg={8} xl={7}>
+      <Row gutter={16} align="stretch">
+        <Col xs={24} lg={8} xl={7} style={{ display: 'flex' }}>
           <Card
             size="small"
+            style={{ width: '100%', display: 'flex', flexDirection: 'column' }}
+            styles={{ body: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } }}
             title={`题库（${banks.total}）`}
             extra={
               <Space size={4}>
@@ -153,7 +155,7 @@ export function BankPage() {
               onRow={b => ({ onClick: () => selectBank(String(b.id)), style: { cursor: 'pointer' } })}
               locale={{ emptyText: <Empty>还没有题库</Empty> }}
             />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {bPage} / {Math.max(1, Math.ceil(banks.total / 8))} 页 · 共 {banks.total}
               </Text>
@@ -162,9 +164,11 @@ export function BankPage() {
           </Card>
         </Col>
 
-        <Col xs={24} lg={16} xl={17}>
+        <Col xs={24} lg={16} xl={17} style={{ display: 'flex' }}>
           <Card
             size="small"
+            style={{ width: '100%', display: 'flex', flexDirection: 'column' }}
+            styles={{ body: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } }}
             title={
               <Space wrap size={6}>
                 <Text strong>{currentBank?.name || '请选择题库'}</Text>
@@ -203,8 +207,10 @@ export function BankPage() {
               pagination={false}
               locale={{ emptyText: <Empty>{bankId ? '该题库还没有题目' : '请先选择题库'}</Empty> }}
             />
-            <Pager total={questions.total} page={qPage} size={qSize}
-              onPage={setQPage} onSize={s => { setQSize(s); setQPage(1); }} />
+            <div style={{ marginTop: 'auto' }}>
+              <Pager total={questions.total} page={qPage} size={qSize}
+                onPage={setQPage} onSize={s => { setQSize(s); setQPage(1); }} />
+            </div>
           </Card>
         </Col>
       </Row>
