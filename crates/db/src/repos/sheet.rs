@@ -307,7 +307,7 @@ pub async fn score_sheet(
                 .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
                 .unwrap_or_default();
             if let Some(got) = potato_core::scoring::score_objective(
-                &q.qtype,
+                q.qtype.as_str(),
                 &q.answer,
                 &answer,
                 q.score_x100,
@@ -327,6 +327,7 @@ pub async fn score_sheet(
 
     match scoring {
         Ok((objective, has_subjective, updates)) => {
+            let exam_id = sheet.exam_id;
             let txn = db.begin().await.map_err(map_err)?;
             for ai in updates {
                 ai.update(&txn).await.map_err(map_err)?;
@@ -340,7 +341,7 @@ pub async fn score_sheet(
             });
             if !has_subjective {
                 // 总分 = 客观分；及格判定需要 pass_score
-                let exam = exam::Entity::find_by_id(sheet.exam_id)
+                let exam = exam::Entity::find_by_id(exam_id)
                     .one(&txn)
                     .await
                     .map_err(map_err)?;
@@ -355,8 +356,8 @@ pub async fn score_sheet(
             txn.commit().await.map_err(map_err)?;
         }
         Err(e) => {
+            let attempts = sheet.score_attempts + 1;
             let mut active: answer_sheet::ActiveModel = sheet.into();
-            let attempts = active.score_attempts.as_option().copied().unwrap_or(0) + 1;
             active.score_attempts = Set(attempts);
             active.score_error = Set(Some(e.to_string()));
             if attempts >= 3 {
@@ -402,8 +403,9 @@ pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) ->
         .await
         .map_err(map_err)?
         .ok_or_else(|| AppError::NotFound("考生不存在".into()))?;
+    let attempts_used = candidate.attempts_used + 1;
     let mut active: exam_candidate::ActiveModel = candidate.into();
-    active.attempts_used = Set(candidate.attempts_used + 1);
+    active.attempts_used = Set(attempts_used);
     active.update(&txn).await.map_err(map_err)?;
     txn.commit().await.map_err(map_err)?;
     Ok(())
@@ -800,13 +802,13 @@ pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<
                 q.public_id == item.public_id
                     || parse_optional_question_id(&q.public_id) == item.question_id
             }) else { continue };
-            if q.qtype == "essay" || q.qtype == "subjective" {
+            if q.qtype == potato_core::sampling::QuestionType::Essay {
                 continue;
             }
             let entry = map.entry(q.public_id.clone()).or_insert_with(|| QuestionStatRow {
                 public_id: q.public_id.clone(),
                 stem: q.stem.clone(),
-                qtype: q.qtype.clone(),
+                qtype: q.qtype.as_str().to_owned(),
                 answered: 0,
                 correct: 0,
                 rate: 0.0,

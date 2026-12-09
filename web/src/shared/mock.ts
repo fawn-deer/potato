@@ -513,11 +513,19 @@ interface ExamRuntime {
 const runtimes = new Map<string, ExamRuntime>();
 
 // ---------- 请求分发 ----------
-function parse(path: string): string[] { return path.replace(/^\/api\//, '').split('/').filter(Boolean); }
+/** 将请求路径拆分为段，并解析查询串到参数对象。 */
+function parse(path: string, qb: Record<string, any>): string[] {
+  const clean = path.replace(/^\/api\//, '').split('?')[0];
+  const search = path.split('?')[1];
+  if (search) {
+    new URLSearchParams(search).forEach((val, key) => { if (qb[key] === undefined) qb[key] = val; });
+  }
+  return clean.split('/').filter(Boolean);
+}
 
 export async function mockRequest<T>(method: string, path: string, body: any): Promise<T> {
-  const seg = parse(path);
   const qb = (body || {}) as Record<string, any>;
+  const seg = parse(path, qb);
   const ok = (data: any) => data as T;
   const fail = (code: number, message: string): never => { throw { code, message }; };
   await Promise.resolve();
