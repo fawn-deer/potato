@@ -17,7 +17,7 @@ use potato_store::MemoryStore;
 use serde_json::{json, Value};
 
 async fn setup() -> (u16, String, AppState) {
-    let db = DbConn::connect_with_mode(RunMode::Standalone, "sqlite::memory:", false)
+    let db = DbConn::connect_with_mode(RunMode::Standalone, "sqlite::memory:", false, false)
         .await
         .expect("连接内存库");
     db.migrate().await.expect("执行迁移");

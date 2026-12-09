@@ -57,18 +57,26 @@ pub struct DatabaseConfig {
     /// 数据库连接串。
     #[serde(default = "default_dsn")]
     pub dsn: String,
+    /// SQLite 文件不存在时是否自动创建。
+    #[serde(default = "default_create_if_missing")]
+    pub create_if_missing: bool,
 }
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
             dsn: default_dsn(),
+            create_if_missing: default_create_if_missing(),
         }
     }
 }
 
 fn default_dsn() -> String {
-    "sqlite://data/exam.db".to_owned()
+    "sqlite://exam.db".to_owned()
+}
+
+fn default_create_if_missing() -> bool {
+    true
 }
 
 /// Redis 连接配置。
@@ -169,10 +177,17 @@ impl AppConfig {
         }
         figment = figment.merge(
             Env::raw()
-                .only(&["MODE", "DB_DSN", "REDIS_URL", "PUBLIC_BASE_URL"])
+                .only(&[
+                    "MODE",
+                    "DB_DSN",
+                    "CREATE_IF_MISSING",
+                    "REDIS_URL",
+                    "PUBLIC_BASE_URL",
+                ])
                 .map(|k| match k.as_str() {
                     "MODE" => "mode.mode".into(),
                     "DB_DSN" => "database.dsn".into(),
+                    "CREATE_IF_MISSING" => "database.create_if_missing".into(),
                     "REDIS_URL" => "redis.url".into(),
                     "PUBLIC_BASE_URL" => "server.public_base_url".into(),
                     other => other.into(),

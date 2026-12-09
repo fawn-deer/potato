@@ -1,0 +1,30 @@
+# potato 考试系统配置样本
+# 结构校验见 docs/config.schema.json
+# 环境变量覆盖（优先级最高）：MODE / DB_DSN / REDIS_URL / PUBLIC_BASE_URL / CREATE_IF_MISSING
+
+[server]
+listen = "0.0.0.0:8080"
+# 二维码链接基于此地址生成；留空则使用相对链接 /e/{ULID}
+public_base_url = "https://exam.example.com"
+
+[mode]
+# standalone: 单进程 SQLite；cluster: 多副本，必须 PostgreSQL/MySQL + Redis
+mode = "standalone"
+
+[database]
+dsn = "sqlite://exam.db"
+# 文件不存在时自动创建文件及父目录；生产环境可设为 false 避免 DSN 拼写错误被静默建空库
+create_if_missing = true
+
+[redis]
+# cluster 模式必填；standalone 留空则使用内存 Store
+url = ""
+
+[security]
+session_admin_ttl_hours = 8
+
+[exam]
+allow_query_default = true
+# no_partial: 少选不得分；partial: 少选得半分
+multi_score_strategy_default = "no_partial"
+switch_warn_threshold = 3

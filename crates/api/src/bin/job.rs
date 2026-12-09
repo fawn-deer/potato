@@ -33,7 +33,13 @@ async fn main() -> anyhow::Result<()> {
         "settle-expired" | "score" => {
             let mode = config.mode.mode;
             let redis = !config.redis.url.trim().is_empty();
-            let db = DbConn::connect_with_mode(mode, &config.database.dsn, redis).await?;
+            let db = DbConn::connect_with_mode(
+                mode,
+                &config.database.dsn,
+                redis,
+                config.database.create_if_missing,
+            )
+            .await?;
             let store = Arc::new(MemoryStore::new());
             let strategy = config.exam.multi_score_strategy_default.as_str().to_owned();
             match command.as_str() {

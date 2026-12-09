@@ -7,6 +7,7 @@ mode = "standalone"
 
 [database]
 dsn = "sqlite:///data/exam.db"
+create_if_missing = true
 
 [redis]
 url = ""

@@ -1,6 +1,6 @@
 # 培训考试系统 自研 Spec（Rust）
 
-版本：v2.4（依赖升级至 crates.io 最新版本；含卷面冻结、考试预览与动态须知）
+版本：v2.5（新增数据库自动建库配置 create_if_missing；含依赖最新版、卷面冻结、考试预览与动态须知）
 日期：2026-12-09
 配套：《考试系统需求文档.md》《考试系统原型.html》
 
@@ -115,6 +115,7 @@ exam/
 4. `standalone` 对数据目录下 `exam.db.lock` 取排他锁，拿不到即退出
 
 `cluster` 下迁移由独立 Job / InitContainer 执行；`standalone` 启动时自动迁移。
+- 文件型 SQLite：连接串指向的文件不存在时，按 `database.create_if_missing`（默认 `true`）自动创建文件及父目录；设为 `false` 时连接失败并退出，避免 DSN 拼写错误被静默建空库。内存库与 PG/MySQL 不受此开关影响。
 
 ---
 
@@ -905,7 +906,8 @@ public_base_url = "https://exam.example.com"
 mode = "standalone"          # standalone | cluster
 
 [database]
-dsn = "sqlite:///data/exam.db"
+dsn = "sqlite://exam.db"
+create_if_missing = true     # 文件型 SQLite 库不存在时自动创建（含父目录）；false 则报错退出
 
 [redis]
 url = ""                     # cluster 必填
@@ -933,7 +935,8 @@ services:
     volumes: ["./data:/data"]
     environment:
       MODE: standalone
-      DB_DSN: sqlite:///data/exam.db
+      DB_DSN: sqlite://exam.db
+      CREATE_IF_MISSING: true
       PUBLIC_BASE_URL: https://exam.example.com
 ```
 

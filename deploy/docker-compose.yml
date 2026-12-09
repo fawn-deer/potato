@@ -1,8 +1,11 @@
-version: "3.8"
-
 services:
   app:
-    image: exam:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: potato:latest
+    container_name: potato
+    restart: unless-stopped
     ports:
       - "8080:8080"
     volumes:
@@ -10,4 +13,11 @@ services:
     environment:
       MODE: standalone
       DB_DSN: sqlite:///data/exam.db
+      CREATE_IF_MISSING: "true"
       PUBLIC_BASE_URL: https://exam.example.com
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

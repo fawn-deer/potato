@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/potato/config.schema.json",
+  "title": "potato 考试系统配置",
+  "description": "config.toml 经 TOML 解析后对应的 JSON 结构；字段含义与默认值与之一致。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [],
+  "properties": {
+    "server": {
+      "type": "object",
+      "description": "HTTP 服务与对外地址。",
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "type": "string",
+          "description": "监听地址，格式 host:port。",
+          "default": "0.0.0.0:8080",
+          "examples": ["0.0.0.0:8080", "127.0.0.1:9000"]
+        },
+        "public_base_url": {
+          "type": "string",
+          "description": "对外可访问的基础地址，用于生成二维码中的考试链接。",
+          "default": ""
+        }
+      }
+    },
+    "mode": {
+      "type": "object",
+      "description": "运行模式。",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "description": "standalone 为单进程 SQLite 部署；cluster 为多副本，必须 PostgreSQL/MySQL 且配置 Redis。",
+          "enum": ["standalone", "cluster"],
+          "default": "standalone"
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "description": "数据库连接。",
+      "additionalProperties": false,
+      "properties": {
+        "dsn": {
+          "type": "string",
+          "description": "数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。",
+          "default": "sqlite://data/exam.db",
+          "examples": ["sqlite://data/exam.db", "sqlite::memory:", "postgres://user:pass@host:5432/exam"]
+        },
+        "create_if_missing": {
+          "type": "boolean",
+          "description": "文件型 SQLite 库不存在时是否自动创建文件及其父目录。",
+          "default": true
+        }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "description": "Redis 连接。",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Redis 地址，cluster 模式必填；standalone 可留空以使用内存 Store。",
+          "default": ""
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "description": "安全与会话。",
+      "additionalProperties": false,
+      "properties": {
+        "session_admin_ttl_hours": {
+          "type": "integer",
+          "description": "管理端会话有效期，单位小时。",
+          "default": 8,
+          "minimum": 1
+        }
+      }
+    },
+    "exam": {
+      "type": "object",
+      "description": "考试相关默认值。",
+      "additionalProperties": false,
+      "properties": {
+        "allow_query_default": {
+          "type": "boolean",
+          "description": "新建考试默认是否允许考生查询成绩。",
+          "default": true
+        },
+        "multi_score_strategy_default": {
+          "type": "string",
+          "description": "多选题默认判分策略：全对得满分；no_partial 少选不得分，partial 少选得半分。",
+          "enum": ["no_partial", "partial"],
+          "default": "no_partial"
+        },
+        "switch_warn_threshold": {
+          "type": "integer",
+          "description": "触发切屏提醒的次数阈值。",
+          "default": 3,
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

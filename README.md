@@ -12,6 +12,19 @@
 | `docs/考试系统需求文档.md` | 需求与实现文档（FR 编号、数据模型、风险） |
 | `docs/考试系统自研Spec-Rust.md` | Rust 实现规格（DDL / API / 流程 / 验收） |
 | `docs/考试系统原型.html` | 单文件可交互原型（后台 + 考生端 H5） |
+| `docs/config.schema.json` | 配置文件 JSON Schema（结构校验、字段含义与默认值） |
+| `deploy/config.example.toml` | 带注释的配置文件样本 |
+
+## 运行配置
+
+```bash
+# 复制样本并按需修改
+cp deploy/config.example.toml config.toml
+# 启动（可传入配置路径；不传则用内置默认值）
+./target/debug/server config.toml
+```
+
+配置优先级：内置默认值 < TOML 文件 < 环境变量（`MODE` / `DB_DSN` / `REDIS_URL` / `PUBLIC_BASE_URL` / `CREATE_IF_MISSING`）。
 
 ## 目录结构
 

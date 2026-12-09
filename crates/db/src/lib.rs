@@ -4,7 +4,7 @@
 //! - `standalone + redis`：SQLite，Redis Store。
 //! - `cluster`：PostgreSQL / MySQL + Redis；SQLite 或未配 Redis 直接拒绝启动。
 
-use sea_orm::{Database, DatabaseConnection, DbErr};
+use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
 use serde::{Deserialize, Serialize};
 
 /// 运行模式。
@@ -47,11 +47,13 @@ impl DbConn {
     /// 建立连接并执行启动校验。
     ///
     /// `redis_configured`：cluster 模式下是否配置了 Redis（由 api 层传入）。
+    /// `create_if_missing`：SQLite 文件不存在时是否创建；其他数据库忽略。
     /// 返回 `Err` 时调用方应直接退出进程，不降级。
     pub async fn connect_with_mode(
         mode: RunMode,
         dsn: &str,
         redis_configured: bool,
+        create_if_missing: bool,
     ) -> anyhow::Result<Self> {
         let is_sqlite = dsn.trim_start().to_lowercase().starts_with("sqlite:");
 
@@ -65,8 +67,23 @@ impl DbConn {
             }
         }
 
-        let normalized = normalize_sqlite_url(dsn);
-        let conn = Database::connect(&normalized).await?;
+        let sqlite_file = if is_sqlite {
+            sqlite_file_path(dsn)
+        } else {
+            None
+        };
+        let conn = if let Some(path) = sqlite_file {
+            if create_if_missing {
+                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+            let mut options = ConnectOptions::new(dsn);
+            options.map_sqlx_sqlite_opts(move |o| o.create_if_missing(create_if_missing));
+            Database::connect(options).await?
+        } else {
+            Database::connect(dsn).await?
+        };
         Ok(Self {
             conn,
             mode,
@@ -94,28 +111,12 @@ impl DbConn {
 pub fn sqlite_file_path(dsn: &str) -> Option<std::path::PathBuf> {
     let s = dsn.trim();
     let rest = s.strip_prefix("sqlite:")?;
-    let rest = rest.trim_start_matches('/');
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    let rest = rest.split('?').next().unwrap_or(rest);
     if rest.is_empty() || rest == ":memory:" {
         return None;
     }
     Some(std::path::PathBuf::from(rest))
-}
-
-/// sqlx 接受 `sqlite://<path>`；统一规范化用户配置。
-fn normalize_sqlite_url(dsn: &str) -> String {
-    let s = dsn.trim();
-    if !s.to_lowercase().starts_with("sqlite:") {
-        return s.to_owned();
-    }
-    if s.contains('?') {
-        return s.to_owned();
-    }
-    if s == "sqlite::memory:" || s == "sqlite://:memory:" {
-        return "sqlite::memory:".to_owned();
-    }
-    let raw = s.strip_prefix("sqlite:").unwrap_or(s);
-    let raw = raw.trim_start_matches('/');
-    format!("sqlite://{raw}")
 }
 
 /// 把 sea-orm 的 DbErr 转成 AppError（供仓储层统一使用）。

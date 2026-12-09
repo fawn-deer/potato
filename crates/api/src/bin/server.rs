@@ -59,7 +59,13 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
-    let db = DbConn::connect_with_mode(mode, &config.database.dsn, redis_configured).await?;
+    let db = DbConn::connect_with_mode(
+        mode,
+        &config.database.dsn,
+        redis_configured,
+        config.database.create_if_missing,
+    )
+    .await?;
     if mode == RunMode::Standalone {
         db.migrate().await?;
     }
