@@ -11,7 +11,7 @@ use crate::dto::{
     AdminLoginRequest, AdminRequest, BankRequest, IdDto, PageQuery, SessionDto, SettingsDto,
     SettingsRequest,
 };
-use crate::error::{into_json, ApiError, ApiResult};
+use crate::error::{into_json, ApiResult};
 use crate::middleware::Admin;
 use crate::state::AppState;
 
@@ -362,7 +362,7 @@ pub async fn get_settings(
     into_json(SettingsDto {
         system_name,
         default_pass_score_x100: pass,
-        multi_score_strategy: strategy,
+        multi_score_strategy: strategy.into(),
         allow_query: allow == "true" || allow == "1",
         switch_warn_threshold: threshold,
     })
@@ -381,10 +381,7 @@ pub async fn put_settings(
         repos::setting::set(&state.db, "default_pass_score_x100", &v.to_string()).await?;
     }
     if let Some(v) = body.multi_score_strategy {
-        if v != "no_partial" && v != "partial" {
-            return Err(AppError::BadRequest("判分策略非法".into()).into());
-        }
-        repos::setting::set(&state.db, "multi_score_strategy", &v).await?;
+        repos::setting::set(&state.db, "multi_score_strategy", v.as_str()).await?;
     }
     if let Some(v) = body.allow_query {
         repos::setting::set(&state.db, "allow_query", if v { "true" } else { "false" }).await?;

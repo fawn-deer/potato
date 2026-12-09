@@ -1,0 +1,13 @@
+version: "3.8"
+
+services:
+  app:
+    image: exam:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - "./data:/data"
+    environment:
+      MODE: standalone
+      DB_DSN: sqlite:///data/exam.db
+      PUBLIC_BASE_URL: https://exam.example.com

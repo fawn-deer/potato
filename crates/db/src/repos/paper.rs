@@ -26,7 +26,7 @@ pub async fn list(
     page: u64,
     page_size: u64,
 ) -> AppResult<(Vec<paper::Model>, u64)> {
-    let (page, page_size, offset) = pagination(page, page_size, 10, &[10, 20, 50]);
+    let (page, page_size, _offset) = pagination(page, page_size, 10, &[10, 20, 50]);
     let total = paper::Entity::find().count(db).await.map_err(map_err)?;
     let page = super::clamp_page(page, total, page_size);
     let offset = (page - 1) * page_size;
@@ -255,7 +255,10 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
         let per_score = part.per_score_x100.unwrap_or(0);
         let count = part.count.unwrap_or(0);
         let mut fp = FrozenPart {
-            kind: PartKind::from(part.kind.as_str()),
+            kind: part
+                .kind
+                .parse::<PartKind>()
+                .map_err(|_| AppError::PaperInvalid(format!("非法组卷类型: {}", part.kind)))?,
             score_x100: score,
             per_score_x100: per_score,
             count,

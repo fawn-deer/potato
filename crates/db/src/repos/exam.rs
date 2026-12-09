@@ -21,7 +21,7 @@ pub async fn list(
     page: u64,
     page_size: u64,
 ) -> AppResult<(Vec<exam::Model>, u64)> {
-    let (page, page_size, offset) = pagination(page, page_size, 10, &[10, 20, 50]);
+    let (page, page_size, _offset) = pagination(page, page_size, 10, &[10, 20, 50]);
     let mut q = exam::Entity::find();
     if let Some(kw) = filter.kw.as_deref().filter(|s| !s.is_empty()) {
         q = q.filter(exam::Column::Name.contains(kw));

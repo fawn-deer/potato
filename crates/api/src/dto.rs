@@ -2,6 +2,7 @@
 //!
 //! 对外结构中的有限取值集合使用枚举，字符串枚举统一序列化为 snake_case。
 
+use potato_core::sampling::MultiScoreStrategy;
 use serde::{Deserialize, Serialize};
 
 /// 通用分页查询参数。
@@ -122,6 +123,91 @@ impl SubmitTypeDto {
     }
 }
 
+/// 管理员启用状态，JSON 中以 0 / 1 表示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "i32", into = "i32")]
+pub enum AdminStatusDto {
+    /// 停用。
+    Disabled,
+    /// 启用。
+    Enabled,
+}
+
+impl From<i32> for AdminStatusDto {
+    fn from(code: i32) -> Self {
+        if code == 1 {
+            AdminStatusDto::Enabled
+        } else {
+            AdminStatusDto::Disabled
+        }
+    }
+}
+
+impl From<AdminStatusDto> for i32 {
+    fn from(value: AdminStatusDto) -> Self {
+        match value {
+            AdminStatusDto::Disabled => 0,
+            AdminStatusDto::Enabled => 1,
+        }
+    }
+}
+
+impl Default for AdminStatusDto {
+    fn default() -> Self {
+        AdminStatusDto::Enabled
+    }
+}
+
+/// 多选判分策略，空字符串表示跟随全局配置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MultiStrategyDto {
+    /// 跟随全局配置。
+    #[serde(rename = "", alias = "inherit")]
+    Inherit,
+    /// 少选和错选均不得分。
+    NoPartial,
+    /// 少选且无错选得一半分值。
+    Partial,
+}
+
+impl MultiStrategyDto {
+    /// 非空策略的字符串取值；跟随全局时返回空串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MultiStrategyDto::Inherit => "",
+            MultiStrategyDto::NoPartial => "no_partial",
+            MultiStrategyDto::Partial => "partial",
+        }
+    }
+}
+
+/// 考试行为事件类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventTypeDto {
+    /// 进入考试。
+    Enter,
+    /// 切换屏幕。
+    SwitchScreen,
+    /// 退出全屏。
+    ExitFullscreen,
+    /// 交卷。
+    Submit,
+    /// 重新进入。
+    Resume,
+}
+
+/// 健康检查状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthStatusDto {
+    /// 正常。
+    Ok,
+    /// 异常。
+    Error,
+}
+
 /// 管理端登录请求。
 #[derive(Debug, Deserialize)]
 pub struct AdminLoginRequest {
@@ -150,12 +236,8 @@ pub struct AdminRequest {
     #[serde(default)]
     pub password: Option<String>,
     /// 启用状态，1 启用 / 0 停用。
-    #[serde(default = "enabled")]
-    pub status: i32,
-}
-
-fn enabled() -> i32 {
-    1
+    #[serde(default)]
+    pub status: AdminStatusDto,
 }
 
 /// 系统设置请求。
@@ -167,9 +249,9 @@ pub struct SettingsRequest {
     /// 默认及格线，单位百分之一分。
     #[serde(default)]
     pub default_pass_score_x100: Option<i64>,
-    /// 多选判分策略字符串。
+    /// 多选判分策略。
     #[serde(default)]
-    pub multi_score_strategy: Option<String>,
+    pub multi_score_strategy: Option<MultiScoreStrategy>,
     /// 是否允许考生查分。
     #[serde(default)]
     pub allow_query: Option<bool>,
@@ -185,8 +267,8 @@ pub struct SettingsDto {
     pub system_name: String,
     /// 默认及格线，单位百分之一分。
     pub default_pass_score_x100: i64,
-    /// 多选判分策略字符串。
-    pub multi_score_strategy: String,
+    /// 多选判分策略。
+    pub multi_score_strategy: MultiScoreStrategy,
     /// 是否允许考生查分。
     pub allow_query: bool,
     /// 切屏提醒阈值。
@@ -298,8 +380,8 @@ pub struct GradeByQuestionRequest {
 /// 试卷组卷条目请求。
 #[derive(Debug, Deserialize)]
 pub struct PartRequest {
-    /// 条目类型字符串。
-    pub kind: String,
+    /// 条目类型。
+    pub kind: potato_core::sampling::PartKind,
     /// 固定题 ID。
     #[serde(default)]
     pub question_id: Option<i32>,
@@ -369,9 +451,9 @@ pub struct ExamRequest {
     /// 本场统一口令明文；更新时为空表示不重置。
     #[serde(default)]
     pub unified_password: Option<String>,
-    /// 多选判分策略字符串，为空表示跟随全局。
+    /// 多选判分策略，空字符串表示跟随全局。
     #[serde(default)]
-    pub multi_score_strategy: Option<String>,
+    pub multi_score_strategy: MultiStrategyDto,
 }
 
 /// 考生端登录请求。

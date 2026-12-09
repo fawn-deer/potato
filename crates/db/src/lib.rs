@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunMode {
+    /// 单实例模式，使用 SQLite 与内存存储。
     Standalone,
+    /// 集群模式，使用 PostgreSQL / MySQL 与 Redis。
     Cluster,
 }
 

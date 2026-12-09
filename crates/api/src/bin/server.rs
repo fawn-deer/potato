@@ -52,7 +52,7 @@ async fn main() -> anyhow::Result<()> {
     init_tracing();
     let config_path = std::env::args().nth(1);
     let config = AppConfig::load(config_path.as_deref())?;
-    let mode = RunMode::parse(&config.mode.mode)?;
+    let mode = config.mode.mode;
     let redis_configured = !config.redis.url.trim().is_empty();
     let _file_lock = if mode == RunMode::Standalone {
         acquire_file_lock(&config.database.dsn)?

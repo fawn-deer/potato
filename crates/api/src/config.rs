@@ -3,6 +3,8 @@
 use figment::providers::{Env, Format, Toml};
 
 use figment::Figment;
+use potato_core::sampling::MultiScoreStrategy;
+use potato_db::RunMode;
 use serde::{Deserialize, Serialize};
 
 /// 服务监听与对外地址配置。
@@ -32,9 +34,9 @@ fn default_listen() -> String {
 /// 运行模式配置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModeConfig {
-    /// 运行模式字符串，取值为 `standalone` 或 `cluster`。
+    /// 运行模式。
     #[serde(default = "default_mode")]
-    pub mode: String,
+    pub mode: RunMode,
 }
 
 impl Default for ModeConfig {
@@ -45,8 +47,8 @@ impl Default for ModeConfig {
     }
 }
 
-fn default_mode() -> String {
-    "standalone".to_owned()
+fn default_mode() -> RunMode {
+    RunMode::Standalone
 }
 
 /// 数据库连接配置。
@@ -103,9 +105,9 @@ pub struct ExamConfig {
     /// 是否允许考生查询成绩的默认开关。
     #[serde(default = "default_allow_query")]
     pub allow_query_default: bool,
-    /// 多选题默认判分策略字符串。
+    /// 多选题默认判分策略。
     #[serde(default = "default_multi_strategy")]
-    pub multi_score_strategy_default: String,
+    pub multi_score_strategy_default: MultiScoreStrategy,
     /// 触发切屏提醒的次数阈值。
     #[serde(default = "default_switch_threshold")]
     pub switch_warn_threshold: i64,
@@ -125,8 +127,8 @@ fn default_allow_query() -> bool {
     true
 }
 
-fn default_multi_strategy() -> String {
-    "no_partial".to_owned()
+fn default_multi_strategy() -> MultiScoreStrategy {
+    MultiScoreStrategy::NoPartial
 }
 
 fn default_switch_threshold() -> i64 {

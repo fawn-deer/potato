@@ -9,7 +9,7 @@ use potato_core::{
     AppError,
 };
 use potato_db::repos;
-use potato_entity::{exam, exam_candidate};
+use potato_entity::exam;
 use std::time::Duration;
 
 use crate::dto::{ExamLoginDto, ExamLoginRequest, ExamSessionDto, ResultDto, SubmitDto};

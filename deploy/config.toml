@@ -1,0 +1,20 @@
+[server]
+listen = "0.0.0.0:8080"
+public_base_url = "https://exam.example.com"
+
+[mode]
+mode = "standalone"
+
+[database]
+dsn = "sqlite:///data/exam.db"
+
+[redis]
+url = ""
+
+[security]
+session_admin_ttl_hours = 8
+
+[exam]
+allow_query_default = true
+multi_score_strategy_default = "no_partial"
+switch_warn_threshold = 3

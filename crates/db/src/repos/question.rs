@@ -37,7 +37,7 @@ pub async fn list(
     page: u64,
     page_size: u64,
 ) -> AppResult<(Vec<QuestionWithOptions>, u64)> {
-    let (page, page_size, offset) = pagination(page, page_size, 10, &[10, 20, 50]);
+    let (page, page_size, _offset) = pagination(page, page_size, 10, &[10, 20, 50]);
     let mut q = question::Entity::find();
     if let Some(bank_id) = filter.bank_id {
         q = q.filter(question::Column::BankId.eq(bank_id));

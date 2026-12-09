@@ -7,11 +7,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use potato_core::{AppError, AppResult, rules::ExamStatus};
 use potato_db::repos;
-use potato_entity::{answer_sheet, exam};
+use potato_entity::exam;
 use potato_jobs::JobContext;
 use potato_queue::ScoreQueue;
 use potato_store::Store;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::config::AppConfig;
 
@@ -137,7 +137,7 @@ impl AppState {
         exam_model
             .multi_score_strategy
             .clone()
-            .unwrap_or_else(|| self.config.exam.multi_score_strategy_default.clone())
+            .unwrap_or_else(|| self.config.exam.multi_score_strategy_default.as_str().to_owned())
     }
 
     /// 当前考试是否允许考生查分。

@@ -3,7 +3,7 @@
 use potato_core::AppResult;
 use potato_entity::app_setting;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait,
 };
 
 use super::map_err;

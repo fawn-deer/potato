@@ -239,9 +239,13 @@ rust_xlsxwriter 0.105.0 / qrcode 0.15.0 / image 0.25.10 / fs2 0.4.3。
 - 例外：`struct` 的私有实现细节字段仍建议注释；公开 API 的字段强制要求。
 
 ### 8.2 枚举字段必须用枚举类型
-- 表示有限取值集合的字段（题型 `radio/multiple/judge/essay`、难度 `easy/medium/hard`、考试状态 0~5、卷面条目 `fixed/random/adhoc`、判分策略 `no_partial/partial`、答卷状态、提交方式 `manual/timeout` 等）禁止用裸 `String`/`i32` 表示，必须定义 Rust `enum` 并 `#[derive(Serialize, Deserialize)]`（字符串枚举用 `#[serde(rename_all = "snake_case")]` 等）。
-- DB 层实体可用整数/字符串（受 sea-orm 映射约束），但对外 DTO 与 core 领域结构必须用枚举；在 DTO ↔ DB 边界做转换。
-- 枚举需实现从/到字符串的转换，供 serde 与 DB 列互转。
+- 表示有限取值集合的字段（题型 `radio/multiple/judge/essay`、难度 `easy/medium/hard`、考试状态 0~5、卷面条目 `fixed/random/adhoc`、判分策略 `no_partial/partial`、答卷状态、提交方式 `manual/timeout`、事件类型、管理员状态、切屏/审计动作等）禁止用裸 `String`/`i32` 表示，必须定义 Rust `enum` 并 `#[derive(Serialize, Deserialize)]`（字符串枚举用 `#[serde(rename_all = "snake_case")]` 等）。
+- **entity 层也必须枚举化**：sea-orm 2.x 支持 `DeriveActiveEnum` 把枚举直接映射到数据库列，禁止以「受 ORM 映射约束」为由保留裸 `String`/`i32`。允许为此做较大范围改动（含仓储查询条件、迁移列类型）。
+- **唯一例外**：字段取值本质开放、数量不固定、会随业务增长扩展的数据，例如「选项内容」「题干」「名称」「标签」「备注」「自由文本答案」「外部 ID」等——这类字段保留 `String`。
+  - 选项的**标签**（A/B/C/D、判断题 T/F）若确为有限集合可用枚举；但选项的**内容**是开放文本，保留 `String`。
+  - 判断标准：若该字段的取值集合可由代码穷举且不会随业务数据增长，就用枚举；否则保留 `String`。
+- 枚举需实现从/到字符串的转换（`FromStr`/`Display`/`as_str()`），供 serde 与 DB 列互转；对外 JSON 格式保持兼容（snake_case 字符串或既有数值）。
+- 前端对应字段使用 TypeScript 联合字面量类型（已满足）。
 
 ### 8.3 注释只写事实
 - 代码注释（含文档注释、行内注释、测试注释）**只描述代码本身的事实**：这个字段/函数是什么、做什么、为什么这样实现、输入输出契约。

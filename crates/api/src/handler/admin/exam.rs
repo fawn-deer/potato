@@ -3,14 +3,14 @@
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
-use potato_core::{AppError, rules::ExamStatus};
+use potato_core::AppError;
 use potato_db::repos;
 use potato_entity::exam;
 use potato_entity::exam_candidate;
 
 use crate::dto::{
     CandidateRequest, CopyCandidatesRequest, ExamRequest, GradeByPersonRequest,
-    GradeByQuestionRequest, IdDto, PageQuery, RetakeDto,
+    GradeByQuestionRequest, IdDto, RetakeDto,
 };
 use crate::error::{into_json, ApiError, ApiResult};
 use crate::middleware::Admin;

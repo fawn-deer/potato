@@ -5,7 +5,7 @@ use potato_core::{AppError, AppResult};
 use potato_entity::{answer_item, answer_sheet, exam, exam_candidate, exam_event};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 
 use super::{map_err, new_ulid, now_rfc3339, pagination};
@@ -425,6 +425,35 @@ pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) ->
 
 // ---- 阅卷 ----
 
+/// 答卷状态，用于阅卷与成绩列表。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetStatus {
+    /// 作答中。
+    InProgress,
+    /// 已交卷。
+    Submitted,
+    /// 待阅卷。
+    PendingGrading,
+    /// 已出分。
+    Graded,
+    /// 判分异常。
+    ScoreFailed,
+}
+
+impl SheetStatus {
+    /// 由数据库状态字符串转换。
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "submitted" => SheetStatus::Submitted,
+            "pending_grading" => SheetStatus::PendingGrading,
+            "graded" => SheetStatus::Graded,
+            "score_failed" => SheetStatus::ScoreFailed,
+            _ => SheetStatus::InProgress,
+        }
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingPersonRow {
     /// 答卷数据。
@@ -439,8 +468,8 @@ pub struct GradingPersonRow {
     pub total_score: f64,
     /// 是否及格。
     pub is_pass: Option<bool>,
-    /// 状态。
-    pub status: String,
+    /// 答卷状态。
+    pub status: SheetStatus,
     /// 切屏次数。
     pub switch_count: i64,
     /// 交卷时间。
@@ -454,7 +483,7 @@ pub async fn grading_by_person(
     page: u64,
     page_size: u64,
 ) -> AppResult<(Vec<GradingPersonRow>, u64, GradingSummary)> {
-    let (page, page_size, offset) = pagination(page, page_size, 10, &[10, 20, 50]);
+    let (page, page_size, _offset) = pagination(page, page_size, 10, &[10, 20, 50]);
     let sheets = list_by_exam(db, exam_id).await?;
     let mut rows = Vec::new();
     for s in sheets {
@@ -476,14 +505,14 @@ pub async fn grading_by_person(
             total_score: s.total_score_x100 as f64 / 100.0,
             sheet: s,
             candidate: c,
-            status: String::new(),
+            status: SheetStatus::InProgress,
             switch_count: switches,
             submit_at: None,
         });
     }
     for r in &mut rows {
         r.submit_at = r.sheet.submit_at.clone();
-        r.status = r.sheet.status.clone();
+        r.status = SheetStatus::parse(&r.sheet.status);
     }
     let summary = grading_summary(db, exam_id).await?;
     let total = rows.len() as u64;
@@ -538,8 +567,8 @@ pub struct GradingQuestionGroup {
     pub question_snapshot: String,
     /// 题干文本。
     pub stem: String,
-    /// 题目类型字符串。
-    pub qtype: String,
+    /// 题目类型。
+    pub qtype: potato_core::sampling::QuestionType,
     /// 分值，单位百分之一分。
     pub score_x100: i64,
     /// 未评分份数。
@@ -565,7 +594,7 @@ pub async fn grading_by_question(
                 continue;
             }
             let q: serde_json::Value = serde_json::from_str(&item.question_snapshot).unwrap_or_default();
-            let qtype = q.get("qtype").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            let qtype = potato_core::sampling::QuestionType::from(q.get("qtype").and_then(|v| v.as_str()).unwrap_or(""));
             if qtype != "essay" && qtype != "subjective" {
                 continue;
             }
@@ -590,7 +619,7 @@ pub async fn grading_by_question(
     let mut rows: Vec<_> = groups.into_values().collect();
     rows.sort_by(|a, b| a.public_id.cmp(&b.public_id));
     let total = rows.len() as u64;
-    let (page, page_size, offset) = pagination(page, page_size, 10, &[10, 20, 50]);
+    let (page, page_size, _offset) = pagination(page, page_size, 10, &[10, 20, 50]);
     let page = super::clamp_page(page, total, page_size);
     let offset = ((page - 1) * page_size) as usize;
     let items = rows
@@ -667,10 +696,14 @@ async fn finalize_manual_grading(db: &DatabaseConnection, sheet_id: i32) -> AppR
     }
     let subjective: i64 = items
         .iter()
-        .filter_map(|i| i.score_x100)
-        .filter(|_| {
-            // 仅主观题分数汇总：客观题分数由判分阶段写入且保留，此处做差
-            true
+        .filter_map(|i| {
+            let q: serde_json::Value = serde_json::from_str(&i.question_snapshot).ok()?;
+            let qtype = q.get("qtype").and_then(|v| v.as_str()).unwrap_or("");
+            if qtype == "essay" || qtype == "subjective" {
+                i.score_x100
+            } else {
+                None
+            }
         })
         .sum();
     let objective = sheet.objective_score_x100;
@@ -823,8 +856,8 @@ pub struct QuestionStatRow {
     pub public_id: String,
     /// 题干文本。
     pub stem: String,
-    /// 题目类型字符串。
-    pub qtype: String,
+    /// 题目类型。
+    pub qtype: potato_core::sampling::QuestionType,
     /// 作答次数。
     pub answered: u64,
     /// 正确次数。
@@ -856,7 +889,7 @@ pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<
             let entry = map.entry(q.public_id.clone()).or_insert_with(|| QuestionStatRow {
                 public_id: q.public_id.clone(),
                 stem: q.stem.clone(),
-                qtype: q.qtype.as_str().to_owned(),
+                qtype: q.qtype,
                 answered: 0,
                 correct: 0,
                 rate: 0.0,

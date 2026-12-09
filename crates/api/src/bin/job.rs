@@ -18,7 +18,7 @@ async fn main() -> anyhow::Result<()> {
 
     match command.as_str() {
         "check-config" => {
-            let mode = RunMode::parse(&config.mode.mode)?;
+            let mode = config.mode.mode;
             let redis = !config.redis.url.trim().is_empty();
             if mode == RunMode::Cluster {
                 if config.database.dsn.trim_start().to_lowercase().starts_with("sqlite:") {
@@ -31,11 +31,11 @@ async fn main() -> anyhow::Result<()> {
             println!("配置检查通过");
         }
         "settle-expired" | "score" => {
-            let mode = RunMode::parse(&config.mode.mode)?;
+            let mode = config.mode.mode;
             let redis = !config.redis.url.trim().is_empty();
             let db = DbConn::connect_with_mode(mode, &config.database.dsn, redis).await?;
             let store = Arc::new(MemoryStore::new());
-            let strategy = config.exam.multi_score_strategy_default.clone();
+            let strategy = config.exam.multi_score_strategy_default.as_str().to_owned();
             match command.as_str() {
                 "settle-expired" => {
                     let sheets = potato_db::repos::sheet::list_in_progress(&db.conn).await?;
