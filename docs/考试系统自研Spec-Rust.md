@@ -930,7 +930,7 @@ services:
     image: potato:latest
     ports: ["8080:8080"]
     volumes:
-      - "./data:/data"
+      - "./data:/app/data"
       - "./config.toml:/app/config.toml:ro"
 ```
 

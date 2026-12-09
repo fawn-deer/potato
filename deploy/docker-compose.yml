@@ -9,7 +9,7 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - "./data:/data"
+      - "./data:/app/data"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8080/healthz"]
       interval: 30s
