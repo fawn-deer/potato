@@ -54,7 +54,8 @@
 | 存储 | 自实现 `Store` trait | 内存 / Redis 两套实现 |
 | Redis | fred 10.1 | 仅 `cluster` 模式启用 |
 | 文件锁 | fs2 0.4 | `standalone` 防止同机重复启动 |
-| 测试 | sea-orm MockDatabase + testcontainers | 单测不连库，集成测双库 |
+| 测试 | sea-orm MockDatabase + mockall 0.15 | 单测不连库，集成测双库；testcontainers 未纳入依赖，集成测试用真实 DSN 手动跑 |
+| Mock | mockall 0.15 | trait 模拟（JobScheduler/仓储单测） |
 
 ---
 
@@ -533,13 +534,13 @@ GET  /result                          成绩单
 ```rust
 #[async_trait]
 pub trait Store: Send + Sync {
-    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
-    async fn set(&self, key: &str, val: &[u8], ttl: Duration) -> Result<()>;
-    async fn del(&self, key: &str) -> Result<()>;
-    async fn set_nx(&self, key: &str, val: &[u8], ttl: Duration) -> Result<bool>;
-    async fn renew_if_equal(&self, key: &str, val: &[u8], ttl: Duration) -> Result<bool>;
-    async fn del_if_equal(&self, key: &str, val: &[u8]) -> Result<()>;
-    async fn del_by_prefix(&self, prefix: &str) -> Result<()>;
+    async fn get(&self, key: &str) -> AppResult<Option<Vec<u8>>>;
+    async fn set(&self, key: &str, val: &[u8], ttl: Duration) -> AppResult<()>;
+    async fn del(&self, key: &str) -> AppResult<()>;
+    async fn set_nx(&self, key: &str, val: &[u8], ttl: Duration) -> AppResult<bool>;
+    async fn renew_if_equal(&self, key: &str, val: &[u8], ttl: Duration) -> AppResult<bool>;
+    async fn del_if_equal(&self, key: &str, val: &[u8]) -> AppResult<()>;
+    async fn del_by_prefix(&self, prefix: &str) -> AppResult<()>;
 }
 ```
 

@@ -27,6 +27,7 @@
 | `potato-store` | `Store` trait + Memory/Redis 实现（简化可在内存实现，Redis 用占位但接口完整） | `crates/store/**` |
 | `potato-entity` | sea-orm 实体（对应 Spec §5.2 DDL） | `crates/entity/**` |
 | `potato-db` | 连接管理、迁移执行、仓储查询（只读/写库） | `crates/db/**` |
+| `potato-migration` | sea-orm-migration 迁移脚本（DDL） | `crates/migration/**` |
 | `potato-jobs` | ticker、租约锁调度逻辑（依赖 core/store trait，不直接依赖 axum） | `crates/jobs/**` |
 | `potato-queue` | 进程内异步判分队列 | `crates/queue/**` |
 | `potato-api` | axum 路由、中间件、handler、启动入口 `server.rs` / 任务 `job.rs` | `crates/api/**` |
@@ -72,6 +73,7 @@ pub fn score_objective(
 ```rust
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenQuestion {
+    /// 对外标识：26 位 ULID（非内部自增 id）；下发考生前必须经 to_public 剥离答案字段
     pub public_id: String, pub qtype: String, pub stem: String,
     pub options: Vec<FrozenOption>, pub answer: Vec<String>,
     pub analysis: String, pub score_x100: i64, pub difficulty: String,
@@ -79,12 +81,26 @@ pub struct FrozenQuestion {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenOption { pub label: String, pub content: String, pub is_correct: bool }
 
+/// 候选安全视图：下发考生端 / 预览用，绝不含 answer / is_correct / analysis
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct PublicQuestion {
+    pub public_id: String, pub qtype: String, pub stem: String,
+    pub options: Vec<PublicOption>, pub score_x100: i64,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct PublicOption { pub label: String, pub content: String }
+
+/// 冻结题 → 候选安全视图（剥离所有答案字段）；api 下发考生/预览前必须调用此方法
+pub fn to_public(q: &FrozenQuestion) -> PublicQuestion;
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenPart {
     pub kind: String,                 // fixed / random / adhoc
     pub score_x100: i64,              // fixed/adhoc 本题分值；random 用 per_score_x100
     pub per_score_x100: i64,          // random 每题分值
     pub count: i64,                   // random 抽取数量
+    /// 随机规则字段（与 Spec §5.5 JSON 对齐）：bank_id=None 表示全部题库
+    pub bank_id: Option<i64>, pub question_type: Option<String>, pub difficulty: Option<String>,
     pub question: Option<FrozenQuestion>, // fixed/adhoc
     pub pool: Vec<FrozenQuestion>,    // random 候选池
     pub sort: i64,
@@ -95,6 +111,20 @@ pub struct FrozenPaper {
     pub shuffle_questions: bool, pub shuffle_options: bool,
     pub parts: Vec<FrozenPart>,
 }
+
+/// 预览视图（§8.10）：随机规则以占位描述返回，不含具体抽到的题目与答案
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct PaperPreview { pub items: Vec<PreviewItem>, pub total_score_x100: i64 }
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct PreviewItem {
+    pub kind: String,             // fixed / adhoc / random
+    pub index_from: i64, pub index_to: i64,
+    pub qtype: String, pub score_x100: i64,
+    pub question: Option<PublicQuestion>,      // fixed/adhoc
+    pub bank_name: Option<String>, pub difficulty: Option<String>,
+    pub count: i64, pub per_score_x100: i64, pub pool_size: i64,  // random
+}
+pub fn preview_paper(paper: &FrozenPaper) -> PaperPreview;
 
 // 从冻结卷面抽题；account 作为随机种子；返回按 sort 排好序的逐题快照
 pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQuestion>>;

@@ -9,7 +9,6 @@ serde_json.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
-async-trait.workspace = true
 utoipa.workspace = true
 potato-types.workspace = true
 

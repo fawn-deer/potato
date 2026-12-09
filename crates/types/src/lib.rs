@@ -20,6 +20,11 @@ impl<T> ApiEnvelope<T> {
     }
 }
 
+/// 自由函数入口（契约 §2.7 指定形态，api agent 按此调用）
+pub fn ok<T>(data: T) -> ApiEnvelope<T> {
+    ApiEnvelope::ok(data)
+}
+
 /// 错误信封（data 为空）
 pub fn err(code: i32, message: &str) -> ApiEnvelope<()> {
     ApiEnvelope { code, message: message.into(), data: None }
