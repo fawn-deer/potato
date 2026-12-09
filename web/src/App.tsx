@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { AdminApp } from './admin/AdminApp';
+import { InitPage } from './admin/InitPage';
 import { ExamApp } from './exam/ExamApp';
 import { ToastHost } from './shared/ui';
 import './shared/styles.css';
 
-/** 路由：管理端 / 考生端 H5。考生链接 /e/{ULID}，本机开发用 #/e/{ULID}。 */
-function route(): { mode: 'admin' | 'exam'; publicId?: string } {
+/** 路由：初始化向导 / 管理端 / 考生端 H5。考生链接 /e/{ULID}，本机开发用 #/e/{ULID}。 */
+function route(): { mode: 'admin' | 'init' | 'exam'; publicId?: string } {
   const hash = location.hash || '';
+  if (hash === '#/init' || hash.startsWith('#/init?')) return { mode: 'init' };
   const m = hash.match(/#\/e\/([0-9A-HJKMNP-TV-Z]{26})/i);
   if (m) return { mode: 'exam', publicId: m[1].toUpperCase() };
   const path = location.pathname.match(/\/e\/([0-9A-HJKMNP-TV-Z]{26})/i);
@@ -23,7 +25,9 @@ export default function App() {
   }, []);
   return (
     <>
-      {r.mode === 'admin' ? <AdminApp /> : <ExamApp publicId={r.publicId} />}
+      {r.mode === 'init' && <InitPage />}
+      {r.mode === 'admin' && <AdminApp />}
+      {r.mode === 'exam' && <ExamApp publicId={r.publicId} />}
       <ToastHost />
     </>
   );

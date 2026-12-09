@@ -2,19 +2,19 @@
 
 use std::sync::Arc;
 
-use potato_api::config::AppConfig;
+use potato_api::{config::AppConfig, init_logging};
 use potato_db::{DbConn, RunMode};
 use potato_store::MemoryStore;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_target(true).init();
     let mut args = std::env::args().skip(1);
     let command = args
         .next()
         .ok_or_else(|| anyhow::anyhow!("用法: job <settle-expired|score|check-config> [config.toml]"))?;
     let config_path = args.next();
     let config = AppConfig::load(config_path.as_deref())?;
+    init_logging(config.log.format);
 
     match command.as_str() {
         "check-config" => {

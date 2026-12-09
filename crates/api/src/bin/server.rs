@@ -5,28 +5,11 @@ use std::sync::Arc;
 
 use sea_orm::EntityTrait;
 
-use potato_api::{config::AppConfig, state::JobContextImpl, AppState};
+use potato_api::{config::AppConfig, init_logging, state::JobContextImpl, AppState};
 use potato_db::{sqlite_file_path, DbConn, RunMode};
 use potato_jobs::JobScheduler;
 use potato_queue::ScoreQueue;
 use potato_store::MemoryStore;
-use tracing_subscriber::layer::SubscriberExt;
-use tracing_subscriber::util::SubscriberInitExt;
-
-/// 初始化 tracing：stdout JSON 输出。
-fn init_tracing() {
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::fmt::layer()
-                .json()
-                .with_target(true),
-        )
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
-}
 
 /// standalone 模式对数据目录取排他锁。
 fn acquire_file_lock(dsn: &str) -> anyhow::Result<Option<std::fs::File>> {
@@ -48,9 +31,9 @@ fn acquire_file_lock(dsn: &str) -> anyhow::Result<Option<std::fs::File>> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    init_tracing();
     let config_path = std::env::args().nth(1);
     let config = AppConfig::load(config_path.as_deref())?;
+    init_logging(config.log.format);
     let mode = config.mode.mode;
     let redis_configured = !config.redis.url.trim().is_empty();
     let _file_lock = if mode == RunMode::Standalone {

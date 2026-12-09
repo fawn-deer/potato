@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { adminApi, getApiMode, setApiMode } from '../shared/api';
+import { adminApi } from '../shared/api';
 import { getAdminSid, setAdminSid, clearAdminSid } from '../shared/session';
 import { Field, toast } from '../shared/ui';
 import type { ExamDTO } from '../shared/types';
@@ -22,10 +22,15 @@ export function AdminApp() {
   const [loggedIn, setLoggedIn] = useState(!!getAdminSid());
   const [username, setUser] = useState('');
   const [page, setPage] = useState<AdminPage>('exam');
-  const [mode, setMode] = useState(getApiMode());
   // 子视图状态：从考试列表进入阅卷/成绩，需要保持列表页码
   const [subView, setSubView] = useState<{ kind: 'grading' | 'result'; exam: ExamDTO; backPage: number } | null>(null);
   const [listState, setListState] = useState<{ page: number; size: number; kw: string }>({ page: 1, size: 10, kw: '' });
+
+  useEffect(() => {
+    adminApi.initStatus().run().then(d => {
+      if (!d.initialized) location.hash = '#/init';
+    }).catch(() => { /* 状态查询失败时保留现有登录流程 */ });
+  }, []);
 
   useEffect(() => {
     if (getAdminSid()) {
@@ -35,7 +40,7 @@ export function AdminApp() {
 
   function doLogin(u: string, p: string) {
     adminApi.login(u, p).run().then(d => {
-      setAdminSid(d.sid || 'mock_' + Date.now());
+      setAdminSid(d.sid);
       setUser(d.username || u);
       setLoggedIn(true);
       toast('登录成功');
@@ -46,13 +51,8 @@ export function AdminApp() {
       clearAdminSid(); setLoggedIn(false); setSubView(null);
     });
   }
-  function switchMode(next: 'mock' | 'live') {
-    setApiMode(next); setMode(next);
-    toast(next === 'mock' ? '已切换到演示数据模式' : '已切换到真实后端模式');
-    location.reload();
-  }
 
-  if (!loggedIn) return <Login onLogin={doLogin} mode={mode} onSwitchMode={switchMode} />;
+  if (!loggedIn) return <Login onLogin={doLogin} />;
 
   return (
     <div className="app-shell">
@@ -67,10 +67,6 @@ export function AdminApp() {
           ))}
         </nav>
         <div className="side-foot">
-          <div className="mode-tag">数据：{mode === 'mock' ? '演示模式' : '真实后端'}</div>
-          <button className="link" onClick={() => switchMode(mode === 'mock' ? 'live' : 'mock')}>
-            切换到{mode === 'mock' ? '真实后端' : '演示模式'}
-          </button>
           <button className="link" onClick={doLogout}>退出登录</button>
         </div>
       </aside>
@@ -97,11 +93,9 @@ export function AdminApp() {
   );
 }
 
-function Login({ onLogin, mode, onSwitchMode }: {
-  onLogin: (u: string, p: string) => void; mode: 'mock' | 'live'; onSwitchMode: (m: 'mock' | 'live') => void;
-}) {
-  const [u, setU] = useState('admin');
-  const [p, setP] = useState('admin123');
+function Login({ onLogin }: { onLogin: (u: string, p: string) => void }) {
+  const [u, setU] = useState('');
+  const [p, setP] = useState('');
   const [err, setErr] = useState('');
   return (
     <div className="login-page">
@@ -113,10 +107,6 @@ function Login({ onLogin, mode, onSwitchMode }: {
         <Field label="密码"><input type="password" value={p} onChange={e => setP(e.target.value)} placeholder="请输入密码" /></Field>
         {err && <div className="err-line show">{err}</div>}
         <button className="btn btn-block" onClick={() => { if (!u || !p) setErr('账号与密码必填'); else onLogin(u, p); }}>登录</button>
-        <div className="login-tip">
-          演示模式可用任意账号密码登录。当前：{mode === 'mock' ? '演示数据' : '真实后端'}
-          {' · '}<button className="link" onClick={() => onSwitchMode(mode === 'mock' ? 'live' : 'mock')}>切换</button>
-        </div>
       </div>
     </div>
   );

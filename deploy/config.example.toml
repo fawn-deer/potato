@@ -29,3 +29,7 @@ allow_query_default = true
 # no_partial: 少选不得分；partial: 少选得半分
 multi_score_strategy_default = "no_partial"
 switch_warn_threshold = 3
+
+[log]
+# text: 人类可读文本行；json: 单行 JSON 对象
+format = "text"

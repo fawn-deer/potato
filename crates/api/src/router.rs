@@ -36,7 +36,10 @@ use axum::extract::State;
 
 /// 构建完整应用路由。
 pub fn app_router(state: AppState) -> Router {
-    let admin_public = Router::new().route("/auth/login", post(admin_general::login));
+    let admin_public = Router::new()
+        .route("/auth/login", post(admin_general::login))
+        .route("/init/status", get(admin_general::init_status))
+        .route("/init", post(admin_general::init));
 
     let admin_protected = Router::new()
         .route("/auth/logout", post(admin_general::logout))

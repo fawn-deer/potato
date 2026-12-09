@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { adminApi, getApiMode } from '../shared/api';
+import { adminApi } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
 import { statusLabel, statusTone } from '../shared/types';
 import { fmtScore, dateOnly } from '../shared/format';
@@ -267,7 +267,7 @@ function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
           toast('已复制考试链接：/e/' + ulid);
         }}>复制链接</button></>}>
       <div className="qr-box">
-        <div className="qr">{info?.url && (getApiMode() === 'live' || info.url.startsWith('blob:'))
+        <div className="qr">{info?.url?.startsWith('blob:')
           ? <img src={info.url} alt="考试二维码" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
           : <div className="qr-grid">{cells}</div>}</div>
         <div style={{ flex: 1, minWidth: 200, fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>
@@ -275,7 +275,7 @@ function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
           <div>{sessionOf(exam)} · {exam.duration ?? exam.duration_minutes} 分钟</div>
           <div>链接：<span className="mono">/e/{ulid}</span></div>
           <div>统一密码：<span className="mono">{exam.password ?? exam.unified_password}</span></div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{info?.url?.startsWith('blob:') ? '二维码由后端生成，内容指向 /e/{ULID}' : '二维码为演示占位图；本机可用 '}<code>#/e/{ulid}</code> 直接打开本场</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{info?.url?.startsWith('blob:') ? '二维码由后端生成，内容指向 /e/{ULID}' : '本机可用 '}<code>#/e/{ulid}</code> 直接打开本场</div>
         </div>
       </div>
     </Modal>

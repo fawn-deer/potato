@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { examApi, getApiMode, setApiMode } from '../shared/api';
+import { examApi } from '../shared/api';
 import { clearExamLocal, getExamLocal, setCandSid, setExamLocal } from '../shared/session';
 import type { ExamEntryDTO, ExamSessionDTO, ExamPaperQuestion, ExamResultDTO } from '../shared/types';
 import { TYPE_LABEL } from '../shared/types';
@@ -28,8 +28,6 @@ export function ExamApp({ publicId }: { publicId?: string }) {
 
   const [result, setResult] = useState<ExamResultDTO | null>(null);
   const [submitType, setSubmitType] = useState<'manual' | 'timeout'>('manual');
-  const [mode, setMode] = useState(getApiMode());
-  const [showMode, setShowMode] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const submittingRef = useRef(false);
   const remainRef = useRef(0);
@@ -173,10 +171,6 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     }).finally(() => { submittingRef.current = false; });
   }
 
-  function setModeAndReload(next: 'mock' | 'live') {
-    setApiMode(next); setMode(next); location.reload();
-  }
-
   const answeredCount = questions.filter(q => isAnswered(q, answers[q.item_public_id])).length;
   const cur = questions[idx];
 
@@ -270,13 +264,6 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             else { const next = idx + 1; setIdx(next); saveProgress(); }
           }}>{idx === questions.length - 1 ? '交卷' : '下一题'}</button>
         </div>}
-        <div className="dev-corner">
-          <button className="link" onClick={() => setShowMode(!showMode)}>{mode === 'mock' ? '演示' : '真实'}</button>
-          {showMode && <div className="dev-menu">
-            数据模式：{mode === 'mock' ? '演示数据' : '真实后端'}
-            <button className="link" onClick={() => setModeAndReload(mode === 'mock' ? 'live' : 'mock')}>切换到{mode === 'mock' ? '真实后端' : '演示模式'}</button>
-          </div>}
-        </div>
       </div>
       <aside className="aside-note">
         <h4>考生端流程</h4>
@@ -373,6 +360,6 @@ function ResultView({ result, passLine, onSwitch }: { result: ExamResultDTO; pas
       <div className="row"><span>异常记录</span><b>{result.switches ? `切屏 ${result.switches} 次` : '无'}</b></div>
     </div>
     <p className="muted" style={{ fontSize: 12, textAlign: 'left', margin: '14px 0 0' }}>成绩已记录，如需成绩证明请联系培训管理员。</p>
-    <div style={{ padding: '16px 0 0' }}><button className="btn sec btn-block" onClick={onSwitch}>换一个账号演示本场</button></div>
+    <div style={{ padding: '16px 0 0' }}><button className="btn sec btn-block" onClick={onSwitch}>换一个账号进入本场</button></div>
   </div>;
 }

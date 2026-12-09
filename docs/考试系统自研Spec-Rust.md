@@ -41,7 +41,7 @@
 | 迁移 | sea-orm-migration 2.0.4 | Rust 写迁移，自动适配方言 |
 | 序列化 | serde 1.0 / serde_json 1.0 | |
 | 错误 | thiserror 2.0 + anyhow 1.0 | 领域错误与基础设施错误分离 |
-| 日志 | tracing 0.1 / tracing-subscriber 0.3 | JSON 输出 |
+| 日志 | tracing 0.1 / tracing-subscriber 0.3 | stdout：文本（默认）或 JSON，由 `log.format` 配置 |
 | 配置 | figment 0.10 | 内置默认值 + TOML 文件（不使用环境变量） |
 | 时间 | chrono 0.4 | 统一 UTC |
 | 密码 | argon2 0.6 | 管理员口令、本场统一口令 |
@@ -413,6 +413,9 @@ CREATE TABLE app_setting (
 ### 6.1 管理端
 
 ```
+GET    /init/status                   是否已初始化（{ initialized: boolean }）
+POST   /init                          首次初始化：账号 + 密码，创建首个管理员并直接建立会话；已初始化返回 40901
+
 POST   /auth/login                    账号 + 密码
 POST   /auth/logout
 GET    /me
@@ -916,6 +919,9 @@ session_admin_ttl_hours = 8
 allow_query_default = true
 multi_score_strategy_default = "no_partial"
 switch_warn_threshold = 3
+
+[log]
+format = "text"              # text | json，默认 text
 ```
 
 配置来源仅两层：内置默认值 < TOML 文件（启动时第一个命令行参数传入）。不再从环境变量读取配置。
@@ -937,7 +943,7 @@ services:
 - 迁移：`standalone` 启动执行；`cluster` 由 Job 执行。
 - 备份：`standalone` 复制 `exam.db`（先 WAL checkpoint）；`cluster` 用 `pg_dump`。
 - 健康检查：`/healthz`（存活）、`/readyz`（数据库 + 存储）。
-- 日志：stdout JSON。
+- 日志：stdout 文本（默认）或 JSON，由配置 `log.format` 决定。
 - 外网访问：反向代理 / 隧道均可；二维码链接基于配置文件中的 `server.public_base_url` 生成。
 
 ---

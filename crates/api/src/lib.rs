@@ -12,3 +12,23 @@ pub mod static_files;
 
 pub use router::app_router;
 pub use state::{AppState, JobContextImpl};
+
+/// 按配置初始化全局日志订阅。
+///
+/// 日志级别取自 `RUST_LOG`；未设置时为 `info`，且屏蔽 `sqlx` 的 INFO 查询日志。
+/// `RUST_LOG=sqlx=debug` 可开启 sqlx 查询日志。
+pub fn init_logging(format: config::LogFormat) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::Layer;
+
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,sqlx=warn"));
+    let layer: Box<dyn Layer<tracing_subscriber::Registry> + Send + Sync> = match format {
+        config::LogFormat::Text => tracing_subscriber::fmt::layer().with_target(true).boxed(),
+        config::LogFormat::Json => tracing_subscriber::fmt::layer().json().with_target(true).boxed(),
+    };
+    tracing_subscriber::registry()
+        .with(layer.with_filter(filter))
+        .init();
+}

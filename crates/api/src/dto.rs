@@ -320,6 +320,13 @@ impl HealthStatusDto {
     }
 }
 
+/// 初始化状态。
+#[derive(Debug, Serialize)]
+pub struct InitStatusDto {
+    /// 是否已完成初始化（存在管理员）。
+    pub initialized: bool,
+}
+
 /// 管理端登录请求。
 #[derive(Debug, Deserialize)]
 pub struct AdminLoginRequest {

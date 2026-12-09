@@ -1,6 +1,6 @@
 /** 前端数据模型：与后端对外 JSON 结构对齐的 DTO 与枚举。 */
 
-/** 管理端内部标识；后端为整数，演示数据为短字符串。 */
+/** 管理端内部标识，后端为整数。 */
 export type EntityId = string | number;
 /** 题目题型。 */
 export type QuestionType = 'radio' | 'multiple' | 'judge' | 'essay';
@@ -26,7 +26,7 @@ export const DIFF_LABEL: Record<string, string> = {
 export interface OptionDTO {
   /** 选项标识，如 A/B/C/D 或判断题 T/F。 */
   label?: string;
-  /** 选项标识（演示数据字段）；等价于 label。 */
+  /** 选项标识；等价于 label。 */
   k?: string;
   /** 选项正文。 */
   content: string;
@@ -40,7 +40,7 @@ export interface QuestionDTO {
   id: EntityId;
   /** 所属题库标识。 */
   bank_id?: EntityId;
-  /** 所属题库标识（演示数据字段）。 */
+  /** 所属题库标识。 */
   bankId?: EntityId;
   /** 题型。 */
   type: QuestionType;
@@ -64,7 +64,7 @@ export interface BankDTO {
   name: string;
   /** 题库说明（后端字段名）。 */
   description?: string;
-  /** 题库说明（演示数据字段）。 */
+  /** 题库说明。 */
   desc?: string;
   /** 题库内题目数量。 */
   question_count?: number;
@@ -86,7 +86,7 @@ export interface PaperPartDTO {
   score?: number;
   /** 随机规则抽取的题库标识，空表示全部题库。 */
   bank_id?: EntityId | null;
-  /** 随机规则抽取的题库标识（演示数据字段）。 */
+  /** 随机规则抽取的题库标识。 */
   bankId?: EntityId | null;
   /** 随机规则限定的题型。 */
   type?: QuestionType;
@@ -96,7 +96,7 @@ export interface PaperPartDTO {
   count?: number;
   /** 随机规则每题分值，单位：分。 */
   per_score?: number;
-  /** 随机规则每题分值（演示数据字段）。 */
+  /** 随机规则每题分值。 */
   perScore?: number;
   /** 随机规则当前候选池大小。 */
   pool_size?: number;
@@ -114,11 +114,11 @@ export interface PaperDTO {
   parts: PaperPartDTO[];
   /** 是否开启题目乱序。 */
   shuffle_questions?: boolean;
-  /** 是否开启题目乱序（演示数据字段）。 */
+  /** 是否开启题目乱序。 */
   shuffleQuestions?: boolean;
   /** 是否开启选项乱序。 */
   shuffle_options?: boolean;
-  /** 是否开启选项乱序（演示数据字段）。 */
+  /** 是否开启选项乱序。 */
   shuffleOptions?: boolean;
   /** 试卷总分，单位：分。 */
   total_score?: number;
@@ -144,7 +144,7 @@ export interface Page<T> {
 
 /** 考试对外状态码；0=草稿、1=已发布、2=进行中、3=已结束、4=待阅卷、5=已阅卷。 */
 export type ExamStatusCode = 0 | 1 | 2 | 3 | 4 | 5;
-/** 考试状态：后端数字码与演示数据字符串的并集。 */
+/** 考试状态，兼容数字码与字符串枚举。 */
 export type ExamStatus = ExamStatusCode
   | 'draft' | 'published' | 'ongoing' | 'ended' | 'grading' | 'finished'
   | 'pending_grading' | 'graded' | 'archived';
@@ -178,37 +178,37 @@ export interface ExamDTO {
   id: EntityId;
   /** 考试对外 ULID。 */
   public_id?: string;
-  /** 考试对外 ULID（演示数据字段）。 */
+  /** 考试对外 ULID。 */
   ulid?: string;
   /** 考试名称。 */
   name: string;
   /** 场次名称。 */
   session_name?: string;
-  /** 场次名称（演示数据字段）。 */
+  /** 场次名称。 */
   session?: string;
   /** 关联试卷标识。 */
   paper_id?: EntityId;
-  /** 关联试卷标识（演示数据字段）。 */
+  /** 关联试卷标识。 */
   paperId?: EntityId;
   /** 最早进入时间，RFC3339 字符串。 */
   earliest_enter_at?: string;
-  /** 最早进入时间（演示数据字段）。 */
+  /** 最早进入时间。 */
   earliest?: string;
   /** 最晚进入时间，RFC3339 字符串。 */
   latest_enter_at?: string;
-  /** 最晚进入时间（演示数据字段）。 */
+  /** 最晚进入时间。 */
   latest?: string;
   /** 考试时长，单位：分钟。 */
   duration_minutes?: number;
-  /** 考试时长（演示数据字段），单位：分钟。 */
+  /** 考试时长，单位：分钟。 */
   duration?: number;
   /** 及格线，百分制整数乘以 100。 */
   pass_score_x100?: number;
-  /** 及格线（演示数据字段），单位：分。 */
+  /** 及格线，单位：分。 */
   pass?: number;
   /** 本场统一密码。 */
   unified_password?: string;
-  /** 本场统一密码（演示数据字段）。 */
+  /** 本场统一密码。 */
   password?: string;
   /** 补充须知，每行一条。 */
   notice?: string;
@@ -262,7 +262,7 @@ export interface AnswerItemDTO {
   qid?: string;
   /** 题型。 */
   type?: QuestionType;
-  /** 题型（演示数据字段）。 */
+  /** 题型。 */
   qtype?: QuestionType;
   /** 题干。 */
   stem?: string;
@@ -416,19 +416,19 @@ export interface QuestionStatDTO {
 export interface SettingsDTO {
   /** 系统名称。 */
   sys_name: string;
-  /** 系统名称（演示数据字段）。 */
+  /** 系统名称。 */
   sysName?: string;
   /** 默认及格线，百分制整数乘以 100。 */
   pass_score_x100: number;
-  /** 默认及格线（演示数据字段），单位：分。 */
+  /** 默认及格线，单位：分。 */
   passScore?: number;
   /** 多选判分策略。 */
   multi_score_strategy: MultiScoreStrategy;
-  /** 多选判分策略（演示数据字段）。 */
+  /** 多选判分策略。 */
   multiScore?: string;
   /** 是否允许考生查分。 */
   allow_query: boolean;
-  /** 是否允许考生查分（演示数据字段）。 */
+  /** 是否允许考生查分。 */
   allowQuery?: boolean;
 }
 
@@ -442,7 +442,7 @@ export interface AdminDTO {
   status: number;
   /** 创建时间。 */
   created_at?: string;
-  /** 创建时间（演示数据字段）。 */
+  /** 创建时间。 */
   createdAt?: string;
 }
 
@@ -464,17 +464,17 @@ export interface ExamEntryDTO {
   public_id?: string;
   /** 考试名称（后端字段名）。 */
   exam_name?: string;
-  /** 考试名称（演示数据字段）。 */
+  /** 考试名称。 */
   name?: string;
   /** 场次名称。 */
   session_name: string;
   /** 考试时长，单位：分钟。 */
   duration_minutes: number;
-  /** 及格线，单位：分（演示数据字段）。 */
+  /** 及格线，单位：分。 */
   pass_score?: number;
   /** 考试须知条目（后端字段名）。 */
   notices?: string[];
-  /** 考试须知条目（演示数据字段）。 */
+  /** 考试须知条目。 */
   notice_items?: string[];
   /** 考试状态。 */
   status?: ExamStatus;
@@ -486,7 +486,7 @@ export interface ExamSessionDTO {
   sid?: string;
   /** 答卷对外 ULID（后端字段名）。 */
   attempt_id?: string;
-  /** 答卷对外 ULID（演示数据字段）。 */
+  /** 答卷对外 ULID。 */
   answer_sheet_public_id?: string;
   /** 是否已完成（已交卷或已出分），登录响应字段。 */
   finished?: boolean;
@@ -520,11 +520,11 @@ export interface ExamPaperQuestion {
   item_public_id: string;
   /** 题目标识，26 位 ULID，用于展示。 */
   public_id: string;
-  /** 题目标识（演示数据字段）。 */
+  /** 题目标识。 */
   id?: string;
   /** 题型。 */
   qtype: QuestionType;
-  /** 题型（演示数据字段）。 */
+  /** 题型。 */
   type?: QuestionType;
   /** 题干。 */
   stem: string;
@@ -532,9 +532,9 @@ export interface ExamPaperQuestion {
   options: OptionDTO[];
   /** 本题分值，单位：百分之一分。 */
   score_x100: number;
-  /** 本题分值，单位：分（演示数据字段）。 */
+  /** 本题分值，单位：分。 */
   score?: number;
-  /** 本题满分，单位：分（演示数据字段）。 */
+  /** 本题满分，单位：分。 */
   full_score?: number;
   /** 已有作答。 */
   answer?: string[] | string;
@@ -598,11 +598,11 @@ export interface CheckPaperDTO {
   total_score_x100: number;
   /** 题目总数。 */
   total_count: number;
-  /** 演示数据字段；等价于 valid。 */
+  /** 等价于 valid。 */
   ok?: boolean;
-  /** 演示数据字段。 */
+  /** 校验问题列表。 */
   issues?: string[];
-  /** 演示数据字段。 */
+  /** 卷面总分，单位：分。 */
   total?: number;
 }
 
@@ -620,7 +620,7 @@ export interface RosterResultDTO {
   inserted: number;
   /** 跳过明细。 */
   skipped?: Array<{ line: number; reason: string }>;
-  /** 演示数据字段；等价于 inserted。 */
+  /** 等价于 inserted。 */
   imported?: number;
 }
 

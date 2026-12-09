@@ -26,6 +26,10 @@ cp deploy/config.example.toml config.toml
 
 配置优先级：内置默认值 < TOML 文件（启动时的第一个命令行参数）。不再从环境变量读取配置。
 
+日志默认以文本行输出到 stdout；设置 `[log] format = "json"` 可切换为单行 JSON。日志级别由 `RUST_LOG` 控制（sqlx 固定为 debug），未设置时总级别为 `info`。
+
+首次部署默认没有管理员账号：打开页面会进入 `#/init` 初始化向导，设置账号与密码后直接进入后台；此后该路由自动跳转到后台首页。
+
 ## 目录结构
 
 ```

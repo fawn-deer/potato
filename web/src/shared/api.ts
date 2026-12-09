@@ -1,6 +1,5 @@
 import type { ApiEnvelope, Page } from './types';
 import { clearAdminSid, clearCandSid, getAdminSid, getCandSid } from './session';
-import { mockRequest } from './mock';
 
 export class ApiError extends Error {
   code: number;
@@ -9,23 +8,6 @@ export class ApiError extends Error {
     this.code = code;
     this.name = 'ApiError';
   }
-}
-
-/** 数据来源模式：mock 使用内置演示数据，live 调用真实后端。 */
-type ApiMode = 'mock' | 'live';
-const MODE_KEY = 'potato_api_mode';
-function readMode(): ApiMode {
-  try {
-    const saved = localStorage.getItem(MODE_KEY);
-    if (saved === 'mock' || saved === 'live') return saved;
-  } catch { /* ignore */ }
-  return (import.meta as any).env?.VITE_API_MODE || 'mock';
-}
-let apiMode: ApiMode = readMode();
-export function getApiMode(): ApiMode { return apiMode; }
-export function setApiMode(mode: ApiMode): void {
-  apiMode = mode;
-  try { localStorage.setItem(MODE_KEY, mode); } catch { /* ignore */ }
 }
 
 /** 请求可选项。 */
@@ -61,9 +43,6 @@ async function request<T>(
   body?: unknown,
   opts?: RequestOptions & { scope?: 'admin' | 'exam' },
 ): Promise<T> {
-  if (apiMode === 'mock') {
-    return mockRequest<T>(method, path, body);
-  }
   const scope = opts?.scope ?? (path.startsWith('/api/exam') ? 'exam' : 'admin');
   const sid = opts?.sid ?? (scope === 'exam' ? getCandSid() : getAdminSid());
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -78,7 +57,7 @@ async function request<T>(
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError(50001, '无法连接后端服务，请检查网络或切换到演示数据模式');
+    throw new ApiError(50001, '无法连接后端服务，请检查网络');
   }
   const env = await parseEnvelope<T>(res);
   if (opts?.raw) return env as T;
@@ -129,6 +108,9 @@ function wrap<T>(fn: () => Promise<T>): { run: () => Promise<T> } { return { run
 
 /** 管理端接口集合。 */
 export const adminApi = {
+  initStatus: () => wrap(() => request<{ initialized: boolean }>('GET', '/api/admin/init/status')),
+  initAdmin: (body: { username: string; password: string }) => wrap(() =>
+    request<{ sid: string; username: string }>('POST', '/api/admin/init', body)),
   login: (username: string, password: string) => wrap(() =>
     request<{ sid: string; username: string }>('POST', '/api/admin/auth/login', { username, password })),
   logout: () => wrap(() => request<null>('POST', '/api/admin/auth/logout')),
@@ -185,9 +167,6 @@ export const adminApi = {
   publishExam: (id: string | number) => wrap(() => request('POST', `/api/admin/exams/${id}/publish`)),
   closeExam: (id: string | number) => wrap(() => request('POST', `/api/admin/exams/${id}/close`)),
   qrcode: (id: string | number) => wrap(async () => {
-    if (apiMode === 'mock') {
-      return mockRequest<{ url: string; public_id: string }>('GET', `/api/admin/exams/${id}/qrcode`, undefined);
-    }
     const blob = await requestBinary(`/api/admin/exams/${id}/qrcode`);
     return { url: URL.createObjectURL(blob), public_id: '' };
   }),
@@ -198,7 +177,6 @@ export const adminApi = {
   addCandidate: (examId: string | number, body: { name: string; account: string; dept?: string }) => wrap(() =>
     request('POST', `/api/admin/exams/${examId}/candidates`, body)),
   importCandidates: (examId: string | number, file?: File) => wrap(async () => {
-    if (apiMode === 'mock') return mockRequest<import('./types').RosterResultDTO>('POST', `/api/admin/exams/${examId}/candidates/import`, {});
     if (!file) throw new ApiError(40001, '请选择 Excel 文件');
     const sid = getAdminSid();
     const headers: Record<string, string> = {

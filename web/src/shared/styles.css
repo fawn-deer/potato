@@ -24,7 +24,6 @@ code{background:#f2f5fa;padding:1px 5px;border-radius:4px;font-size:12px}
 .nav.active{background:var(--brand-soft);color:var(--brand);font-weight:600}
 .nav .ico{width:16px;text-align:center;font-size:14px}
 .side-foot{margin-top:auto;padding:12px 10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:7px;font-size:12.5px}
-.mode-tag{color:var(--ink-3);font-size:12px}
 .content{flex:1;padding:22px 26px 40px;min-width:0}
 
 /* ---------- 通用 ---------- */
@@ -193,7 +192,6 @@ td b{color:var(--ink);font-weight:600}
 .login-card h2{margin:0 0 6px;font-size:21px}
 .login-card .sub{color:var(--ink-3);font-size:13px;margin:0 0 24px}
 .login-card .field{margin-bottom:14px}
-.login-tip{margin-top:16px;font-size:12px;color:var(--ink-3);text-align:center}
 
 /* ---------- 考生端 H5 ---------- */
 .exam-wrap{display:flex;justify-content:center;padding:26px 16px 48px;gap:26px;flex-wrap:wrap;align-items:flex-start}
@@ -255,9 +253,6 @@ td b{color:var(--ink);font-weight:600}
 .pending{padding:70px 24px;text-align:center}
 .spinner{width:34px;height:34px;border:3px solid #e3e8f0;border-top-color:var(--brand);border-radius:50%;margin:0 auto 16px;animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.dev-corner{position:absolute;top:40px;right:8px;z-index:6}
-.dev-corner .link{font-size:11px;color:var(--ink-3)}
-.dev-menu{position:absolute;right:0;top:20px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px;box-shadow:var(--shadow);font-size:12px;display:flex;flex-direction:column;gap:6px;white-space:nowrap}
 
 /* 答题卡 / 确认弹层 */
 .overlay{position:fixed;inset:0;background:rgba(16,23,36,.42);z-index:90;display:flex;align-items:center;justify-content:center;padding:24px}

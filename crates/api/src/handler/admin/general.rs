@@ -5,11 +5,11 @@ use axum::Json;
 use serde::Deserialize;
 use potato_core::{AppError, AppResult};
 use potato_db::repos;
-use potato_entity::enums::{Difficulty, QuestionType};
+use potato_entity::enums::{AuditAction, Difficulty, QuestionType};
 use potato_entity::question_bank;
 
 use crate::dto::{
-    AdminLoginRequest, AdminRequest, BankRequest, IdDto, PageQuery, QuestionImportDto,
+    AdminLoginRequest, AdminRequest, BankRequest, IdDto, InitStatusDto, PageQuery, QuestionImportDto,
     QuestionImportRowDto, SessionDto, SettingsDto, SettingsRequest,
 };
 use crate::error::{into_json, ApiResult};
@@ -45,6 +45,54 @@ pub struct QuestionQuery {
 
 fn ulid() -> String {
     potato_db::repos::new_ulid()
+}
+
+/// 查询系统是否已完成初始化。
+pub async fn init_status(State(state): State<AppState>) -> ApiResult<InitStatusDto> {
+    let admins = repos::admin::list_admins(&state.db).await?;
+    into_json(InitStatusDto {
+        initialized: !admins.is_empty(),
+    })
+}
+
+/// 首次初始化：创建管理员并建立会话。
+pub async fn init(
+    State(state): State<AppState>,
+    Json(body): Json<AdminRequest>,
+) -> ApiResult<SessionDto> {
+    if !repos::admin::list_admins(&state.db).await?.is_empty() {
+        return Err(AppError::Conflict("系统已完成初始化".into()).into());
+    }
+    let username = body.username.trim();
+    if username.is_empty() {
+        return Err(AppError::BadRequest("用户名不能为空".into()).into());
+    }
+    let password = body
+        .password
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("密码不能为空".into()))?;
+    let hash = hash_password(&password)?;
+    let admin = repos::admin::create_admin(&state.db, username, &hash).await?;
+    let sid = ulid();
+    let session = crate::state::AdminSession {
+        id: admin.id,
+        username: admin.username.clone(),
+    };
+    let ttl = std::time::Duration::from_secs(state.config.security.session_admin_ttl_hours * 3600);
+    state.put_admin_session(&sid, &session, ttl).await?;
+    let _ = repos::admin::insert_audit(
+        &state.db,
+        username,
+        AuditAction::Other,
+        Some("system_init"),
+        Some("系统初始化创建首个管理员"),
+        None,
+    )
+    .await;
+    into_json(SessionDto {
+        sid,
+        username: admin.username,
+    })
 }
 
 /// 管理员登录。

@@ -1,109 +1,165 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.com/potato/config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "potato 考试系统配置",
   "description": "config.toml 经 TOML 解析后对应的 JSON 结构；字段含义与默认值与之一致。",
   "type": "object",
-  "additionalProperties": false,
-  "required": [],
   "properties": {
-    "server": {
-      "type": "object",
-      "description": "HTTP 服务与对外地址。",
-      "additionalProperties": false,
-      "properties": {
-        "listen": {
-          "type": "string",
-          "description": "监听地址，格式 host:port。",
-          "default": "0.0.0.0:8080",
-          "examples": ["0.0.0.0:8080", "127.0.0.1:9000"]
-        },
-        "public_base_url": {
-          "type": "string",
-          "description": "对外可访问的基础地址，用于生成二维码中的考试链接。",
-          "default": ""
-        }
-      }
-    },
-    "mode": {
-      "type": "object",
-      "description": "运行模式。",
-      "additionalProperties": false,
-      "properties": {
-        "mode": {
-          "type": "string",
-          "description": "standalone 为单进程 SQLite 部署；cluster 为多副本，必须 PostgreSQL/MySQL 且配置 Redis。",
-          "enum": ["standalone", "cluster"],
-          "default": "standalone"
-        }
-      }
-    },
     "database": {
+      "description": "数据库配置。",
       "type": "object",
-      "description": "数据库连接。",
-      "additionalProperties": false,
       "properties": {
-        "dsn": {
-          "type": "string",
-          "description": "数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。",
-          "default": "sqlite://data/exam.db",
-          "examples": ["sqlite://data/exam.db", "sqlite::memory:", "postgres://user:pass@host:5432/exam"]
-        },
         "create_if_missing": {
-          "type": "boolean",
           "description": "文件型 SQLite 库不存在时是否自动创建文件及其父目录。",
+          "type": "boolean",
           "default": true
-        }
-      }
-    },
-    "redis": {
-      "type": "object",
-      "description": "Redis 连接。",
-      "additionalProperties": false,
-      "properties": {
-        "url": {
+        },
+        "dsn": {
+          "description": "数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。",
           "type": "string",
-          "description": "Redis 地址，cluster 模式必填；standalone 可留空以使用内存 Store。",
-          "default": ""
+          "default": "sqlite://exam.db",
+          "examples": [
+            "sqlite://data/exam.db",
+            "sqlite::memory:",
+            "postgres://user:pass@host:5432/exam"
+          ]
         }
-      }
-    },
-    "security": {
-      "type": "object",
-      "description": "安全与会话。",
+      },
       "additionalProperties": false,
-      "properties": {
-        "session_admin_ttl_hours": {
-          "type": "integer",
-          "description": "管理端会话有效期，单位小时。",
-          "default": 8,
-          "minimum": 1
-        }
+      "default": {
+        "create_if_missing": true,
+        "dsn": "sqlite://exam.db"
       }
     },
     "exam": {
+      "description": "考试默认配置。",
       "type": "object",
-      "description": "考试相关默认值。",
-      "additionalProperties": false,
       "properties": {
         "allow_query_default": {
-          "type": "boolean",
           "description": "新建考试默认是否允许考生查询成绩。",
+          "type": "boolean",
           "default": true
         },
         "multi_score_strategy_default": {
-          "type": "string",
           "description": "多选题默认判分策略：全对得满分；no_partial 少选不得分，partial 少选得半分。",
-          "enum": ["no_partial", "partial"],
-          "default": "no_partial"
+          "type": "string",
+          "default": "no_partial",
+          "enum": [
+            "no_partial",
+            "partial"
+          ]
         },
         "switch_warn_threshold": {
-          "type": "integer",
           "description": "触发切屏提醒的次数阈值。",
+          "type": "integer",
+          "format": "int64",
           "default": 3,
           "minimum": 1
         }
+      },
+      "additionalProperties": false,
+      "default": {
+        "allow_query_default": true,
+        "multi_score_strategy_default": "no_partial",
+        "switch_warn_threshold": 3
+      }
+    },
+    "log": {
+      "description": "日志配置。",
+      "type": "object",
+      "properties": {
+        "format": {
+          "description": "输出格式：text 为文本行，json 为单行 JSON 对象。",
+          "type": "string",
+          "default": "text",
+          "enum": [
+            "text",
+            "json"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "format": "text"
+      }
+    },
+    "mode": {
+      "description": "运行模式配置。",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "description": "standalone 为单进程 SQLite 部署；cluster 为多副本，必须 PostgreSQL/MySQL 且配置 Redis。",
+          "type": "string",
+          "default": "standalone",
+          "enum": [
+            "standalone",
+            "cluster"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "mode": "standalone"
+      }
+    },
+    "redis": {
+      "description": "Redis 配置。",
+      "type": "object",
+      "properties": {
+        "url": {
+          "description": "Redis 地址，cluster 模式必填；standalone 可留空以使用内存 Store。",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "url": ""
+      }
+    },
+    "security": {
+      "description": "安全配置。",
+      "type": "object",
+      "properties": {
+        "session_admin_ttl_hours": {
+          "description": "管理端会话有效期，单位小时。",
+          "type": "integer",
+          "format": "uint64",
+          "default": 8,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "session_admin_ttl_hours": 8
+      }
+    },
+    "server": {
+      "description": "服务配置。",
+      "type": "object",
+      "properties": {
+        "listen": {
+          "description": "监听地址，格式 host:port。",
+          "type": "string",
+          "default": "0.0.0.0:8080",
+          "examples": [
+            "0.0.0.0:8080",
+            "127.0.0.1:9000"
+          ]
+        },
+        "public_base_url": {
+          "description": "对外可访问的基础地址，用于生成二维码中的考试链接。",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "listen": "0.0.0.0:8080",
+        "public_base_url": ""
       }
     }
-  }
+  },
+  "additionalProperties": false,
+  "required": []
 }

@@ -20,3 +20,6 @@ session_admin_ttl_hours = 8
 allow_query_default = true
 multi_score_strategy_default = "no_partial"
 switch_warn_threshold = 3
+
+[log]
+format = "text"
