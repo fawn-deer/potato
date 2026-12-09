@@ -18,6 +18,16 @@ export interface RequestOptions {
   raw?: boolean;
 }
 
+/**
+ * 管理端会话失效时的跳转：已有登录页或初始化向导在场时不打断，
+ * 其余情况把 URL 切到 #/login，由路由渲染独立登录页。
+ */
+export function redirectAdminToLogin(): void {
+  const hash = location.hash || '';
+  if (hash.startsWith('#/login') || hash.startsWith('#/init')) return;
+  location.hash = '#/login';
+}
+
 async function parseEnvelope<T>(res: Response): Promise<ApiEnvelope<T>> {
   const ct = res.headers.get('content-type') || '';
   const body = ct.includes('json') ? await res.json() : await res.text();
@@ -26,11 +36,13 @@ async function parseEnvelope<T>(res: Response): Promise<ApiEnvelope<T>> {
   throw new ApiError(50001, typeof body === 'string' ? body.slice(0, 120) : `HTTP ${res.status}`);
 }
 
-function assertOk<T>(env: ApiEnvelope<T>): T {
+function assertOk<T>(env: ApiEnvelope<T>, scope: 'admin' | 'exam'): T {
   if (env.code !== 0) {
     const msg = env.message || '请求失败';
     if (env.code === 40101) {
       clearAdminSid(); clearCandSid();
+      // 仅管理端请求把界面带回登录页；考生端与初始化流程各自处理。
+      if (scope === 'admin') redirectAdminToLogin();
     }
     throw new ApiError(env.code, msg);
   }
@@ -61,7 +73,7 @@ async function request<T>(
   }
   const env = await parseEnvelope<T>(res);
   if (opts?.raw) return env as T;
-  return assertOk(env);
+  return assertOk(env, scope);
 }
 
 export function qs(params?: Record<string, string | number | boolean | undefined | null>): string {
@@ -139,7 +151,7 @@ export const adminApi = {
       method: 'POST', headers, body: file, credentials: 'omit',
     });
     const env = await res.json() as ApiEnvelope<import('./types').QuestionImportDTO>;
-    return assertOk(env);
+    return assertOk(env, 'admin');
   }),
   exportQuestions: (bankId: string | number) => wrap(() =>
     requestBinary(`/api/admin/questions/export?bank_id=${encodeURIComponent(String(bankId))}`)),
@@ -186,7 +198,7 @@ export const adminApi = {
     const res = await fetch(`/api/admin/exams/${examId}/candidates/import`, {
       method: 'POST', headers, body: file, credentials: 'omit',
     });
-    return assertOk(await res.json() as ApiEnvelope<import('./types').RosterResultDTO>);
+    return assertOk(await res.json() as ApiEnvelope<import('./types').RosterResultDTO>, 'admin');
   }),
   deleteCandidate: (examId: string | number, cid: string | number) => wrap(() =>
     request('DELETE', `/api/admin/exams/${examId}/candidates/${cid}`)),

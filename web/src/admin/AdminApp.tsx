@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { adminApi } from '../shared/api';
-import { getAdminSid, setAdminSid, clearAdminSid } from '../shared/session';
-import { Field, toast } from '../shared/ui';
+import { adminApi, ApiError } from '../shared/api';
+import { getAdminSid, clearAdminSid } from '../shared/session';
 import type { ExamDTO } from '../shared/types';
 import { ExamsPage } from './ExamsPage';
 import { BankPage } from './BankPage';
@@ -19,7 +18,7 @@ const NAV: Array<{ key: AdminPage; icon: string; label: string }> = [
 ];
 
 export function AdminApp() {
-  const [loggedIn, setLoggedIn] = useState(!!getAdminSid());
+  const [sid, setSid] = useState<string | null>(() => getAdminSid());
   const [username, setUser] = useState('');
   const [page, setPage] = useState<AdminPage>('exam');
   // 子视图状态：从考试列表进入阅卷/成绩，需要保持列表页码
@@ -29,30 +28,33 @@ export function AdminApp() {
   useEffect(() => {
     adminApi.initStatus().run().then(d => {
       if (!d.initialized) location.hash = '#/init';
-    }).catch(() => { /* 状态查询失败时保留现有登录流程 */ });
+    }).catch(() => { /* 状态查询失败时不重定向，由接口层提示错误 */ });
   }, []);
+
+  // 无会话时交给独立登录页，后台壳不渲染任何内容。
+  useEffect(() => {
+    if (!sid) location.hash = '#/login';
+  }, [sid]);
 
   useEffect(() => {
-    if (getAdminSid()) {
-      adminApi.me().run().then(d => setUser(d.username)).catch(() => { /* 会话可能失效，进入后接口会提示 */ });
-    }
-  }, []);
+    if (!sid) return;
+    adminApi.me().run().then(d => setUser(d.username)).catch((e: any) => {
+      // 会话失效：清本地会话并回到登录页，其他错误由各页面自行提示。
+      if (e instanceof ApiError && e.code === 40101) {
+        clearAdminSid();
+        setSid(null);
+      }
+    });
+  }, [sid]);
 
-  function doLogin(u: string, p: string) {
-    adminApi.login(u, p).run().then(d => {
-      setAdminSid(d.sid);
-      setUser(d.username || u);
-      setLoggedIn(true);
-      toast('登录成功');
-    }).catch((e: any) => toast(e.message || '登录失败'));
-  }
   function doLogout() {
     adminApi.logout().run().catch(() => {}).finally(() => {
-      clearAdminSid(); setLoggedIn(false); setSubView(null);
+      clearAdminSid(); setSid(null); setSubView(null);
+      location.hash = '#/login';
     });
   }
 
-  if (!loggedIn) return <Login onLogin={doLogin} />;
+  if (!sid) return null;
 
   return (
     <div className="app-shell">
@@ -89,25 +91,6 @@ export function AdminApp() {
         {page === 'paper' && <PaperPage />}
         {page === 'settings' && <SettingsPage />}
       </main>
-    </div>
-  );
-}
-
-function Login({ onLogin }: { onLogin: (u: string, p: string) => void }) {
-  const [u, setU] = useState('');
-  const [p, setP] = useState('');
-  const [err, setErr] = useState('');
-  return (
-    <div className="login-page">
-      <div className="login-card">
-        <div className="login-logo">考</div>
-        <h2>培训考试系统</h2>
-        <p className="sub">管理端登录 · 请用管理员账号进入</p>
-        <Field label="账号"><input value={u} onChange={e => setU(e.target.value)} placeholder="请输入账号" /></Field>
-        <Field label="密码"><input type="password" value={p} onChange={e => setP(e.target.value)} placeholder="请输入密码" /></Field>
-        {err && <div className="err-line show">{err}</div>}
-        <button className="btn btn-block" onClick={() => { if (!u || !p) setErr('账号与密码必填'); else onLogin(u, p); }}>登录</button>
-      </div>
     </div>
   );
 }

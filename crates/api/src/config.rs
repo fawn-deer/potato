@@ -1,7 +1,6 @@
 //! 运行配置：从内置默认值与可选 TOML 文件加载。
 
-use figment::providers::{Format, Toml};
-
+use figment::providers::{Data, Toml};
 use figment::Figment;
 use potato_db::RunMode;
 use schemars::JsonSchema;
@@ -190,7 +189,7 @@ impl AppConfig {
             AppConfig::default(),
         ));
         if let Some(p) = path {
-            figment = figment.merge(Toml::file(p));
+            figment = figment.merge(Data::<Toml>::file(p));
         }
         Ok(figment.extract()?)
     }
