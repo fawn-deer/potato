@@ -296,8 +296,8 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
 
     <Space wrap style={{ marginTop: 12 }}>
       <Button icon={<PlusOutlined />} onClick={() => setPicker({ mode: 'add' })}>固定题</Button>
-      <Button icon={<PlusOutlined />} onClick={() => setParts(prev => reindex([...prev, { id: `pt_${Date.now()}`, kind: 'random', sort: prev.length + 1, type: 'radio', bank_id: null, difficulty: '', count: 1, per_score: 20 }]))}>随机规则</Button>
-      <Button icon={<PlusOutlined />} onClick={() => setParts(prev => reindex([...prev, { id: `pt_${Date.now()}`, kind: 'adhoc', sort: prev.length + 1, question: { id: 'a_' + Date.now(), type: 'radio', stem: '', score: 10, difficulty: 'easy', options: [{ k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false }] } }]))}>自建题</Button>
+      <Button icon={<PlusOutlined />} onClick={() => setParts(prev => reindex([...prev, { id: `pt_${Date.now()}`, kind: 'random', sort: prev.length + 1, type: 'radio', bank_id: null, difficulty: '', count: 1, per_score: 1 }]))}>随机规则</Button>
+      <Button icon={<PlusOutlined />} onClick={() => setParts(prev => reindex([...prev, { id: `pt_${Date.now()}`, kind: 'adhoc', sort: prev.length + 1, question: { id: 'a_' + Date.now(), type: 'radio', stem: '', score: 1, difficulty: 'easy', options: [{ k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false }] } }]))}>自建题</Button>
     </Space>
     {err && <Alert type="error" showIcon message={err} style={{ marginTop: 12 }} />}
 
@@ -306,17 +306,17 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
       onClose={() => setPicker(null)} onConfirm={(ids) => {
         if (picker.mode === 'swap' && picker.index != null) {
           const q = getQ(ids[0]);
-          update(picker.index, { qid: ids[0], score: q?.score || 10 });
-          const extra = ids.slice(1).map(qid => ({ id: `pt_${qid}_${Date.now()}`, kind: 'fixed' as const, qid, score: getQ(qid)?.score || 10, sort: 0 }));
+          update(picker.index, { qid: ids[0], score: q?.score || 1 });
+          const extra = ids.slice(1).map(qid => ({ id: `pt_${qid}_${Date.now()}`, kind: 'fixed' as const, qid, score: getQ(qid)?.score || 1, sort: 0 }));
           if (extra.length) setParts(prev => reindex([...prev.slice(0, picker.index! + 1), ...extra, ...prev.slice(picker.index! + 1)]));
           toast(extra.length ? `已替换并追加 ${extra.length} 道` : '已替换题目');
         } else {
-          setParts(prev => reindex([...prev, ...ids.map(qid => ({ id: `pt_${qid}_${Date.now()}`, kind: 'fixed' as const, qid, score: getQ(qid)?.score || 10, sort: 0 }))]));
+          setParts(prev => reindex([...prev, ...ids.map(qid => ({ id: `pt_${qid}_${Date.now()}`, kind: 'fixed' as const, qid, score: getQ(qid)?.score || 1, sort: 0 }))]));
           toast('已添加 ' + ids.length + ' 道固定题');
         }
         setPicker(null);
       }} />}
-    {adhoc && parts[adhoc.index] && <AdhocEditor question={parts[adhoc.index].question || { id: 'a_' + Date.now(), type: 'radio', stem: '', score: 10, difficulty: 'easy', options: [] }}
+    {adhoc && parts[adhoc.index] && <AdhocEditor question={parts[adhoc.index].question || { id: 'a_' + Date.now(), type: 'radio', stem: '', score: 1, difficulty: 'easy', options: [] }}
       onClose={() => setAdhoc(null)} onSave={(q) => { update(adhoc.index, { question: q }); setAdhoc(null); }} />}
   </Modal>;
 }
@@ -430,7 +430,7 @@ function QuestionPicker({ mode, currentId, questions, banks, onClose, onConfirm 
 
 function AdhocEditor({ question, onClose, onSave }: { question: QuestionDTO; onClose: () => void; onSave: (q: QuestionDTO) => void }) {
   const [type, setType] = useState<QuestionType>(question.type || 'radio');
-  const [score, setScore] = useState(question.score || 10);
+  const [score, setScore] = useState(question.score || 1);
   const [stem, setStem] = useState(question.stem || '');
   const [options, setOptions] = useState<OptionDTO[]>((question.options || []).length ? question.options.map(o => ({ ...o })) : [{ k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false }]);
   const [err, setErr] = useState('');

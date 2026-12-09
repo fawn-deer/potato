@@ -210,7 +210,7 @@ pub fn question_template() -> Result<Vec<u8>, AppError> {
         sheet.write_string(0, col as u16, *header).map_err(template_err)?;
     }
     let sample: &[&[&str]] = &[
-        &["单选题", "下列哪一项属于防护用品？", "安全帽", "普通帽子", "布帽", "手套", "A", "2", "简单", "安全帽可防止坠物伤害"],
+        &["单选题", "下列哪一项属于防护用品？", "安全帽", "普通帽子", "布帽", "手套", "A", "1", "简单", "安全帽可防止坠物伤害"],
         &["判断题", "进入施工现场必须佩戴安全帽。", "正确", "错误", "", "", "正确", "1", "中等", ""],
     ];
     for (row_idx, row) in sample.iter().enumerate() {
@@ -238,7 +238,7 @@ mod tests {
         assert!(rows.iter().all(|r| r.reason.is_empty() && r.question.is_some()));
         let radio = &rows[0].question.as_ref().unwrap();
         assert_eq!(radio.qtype, QuestionType::Radio);
-        assert_eq!(radio.score_x100, 200);
+        assert_eq!(radio.score_x100, 100);
         assert_eq!(radio.options.len(), 4);
         assert_eq!(radio.options[0].label, "A");
         assert!(radio.options[0].is_correct);

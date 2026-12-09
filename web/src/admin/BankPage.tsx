@@ -343,7 +343,7 @@ function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: s
       footer={<Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={save}>保存</Button></Space>}>
       <Form
         form={form} layout="vertical"
-        initialValues={{ type: 'radio', score: 20, difficulty: 'easy', bank: bankId, stem: '', analysis: '' }}
+        initialValues={{ type: 'radio', score: 1, difficulty: 'easy', bank: bankId, stem: '', analysis: '' }}
         onValuesChange={changed => { if (changed.type) changeType(changed.type as QuestionType); }}
       >
         <Row gutter={12}>
