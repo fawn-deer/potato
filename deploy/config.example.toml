@@ -1,6 +1,6 @@
 # potato 考试系统配置样本
 # 结构校验见 docs/config.schema.json
-# 环境变量覆盖（优先级最高）：MODE / DB_DSN / REDIS_URL / PUBLIC_BASE_URL / CREATE_IF_MISSING
+# 配置来源：内置默认值 + 本文件（启动时作为第一个命令行参数传入）
 
 [server]
 listen = "0.0.0.0:8080"

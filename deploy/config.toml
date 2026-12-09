@@ -1,6 +1,6 @@
 [server]
 listen = "0.0.0.0:8080"
-public_base_url = "https://exam.example.com"
+public_base_url = "http://localhost:8080"
 
 [mode]
 mode = "standalone"

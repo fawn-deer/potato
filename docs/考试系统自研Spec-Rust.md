@@ -43,7 +43,7 @@
 | 校验 | validator 0.21 | 入参校验 |
 | 错误 | thiserror 2.0 + anyhow 1.0 | 领域错误与基础设施错误分离 |
 | 日志 | tracing 0.1 / tracing-subscriber 0.3 | JSON 输出 |
-| 配置 | figment 0.10 | 文件 + 环境变量 |
+| 配置 | figment 0.10 | 内置默认值 + TOML 文件（不使用环境变量） |
 | 时间 | chrono 0.4 | 统一 UTC |
 | 密码 | argon2 0.6 | 管理员口令、本场统一口令 |
 | Excel | calamine 0.40（读）/ rust_xlsxwriter 0.105（写） | 名单导入；题库导出；成绩导出 CSV |
@@ -921,7 +921,7 @@ multi_score_strategy_default = "no_partial"
 switch_warn_threshold = 3
 ```
 
-也可用环境变量覆盖：`MODE`、`DB_DSN`、`REDIS_URL`、`PUBLIC_BASE_URL`。
+配置来源仅两层：内置默认值 < TOML 文件（启动时第一个命令行参数传入）。不再从环境变量读取配置。
 
 ---
 
@@ -930,21 +930,18 @@ switch_warn_threshold = 3
 ```yaml
 services:
   app:
-    image: exam:latest
+    image: potato:latest
     ports: ["8080:8080"]
-    volumes: ["./data:/data"]
-    environment:
-      MODE: standalone
-      DB_DSN: sqlite://exam.db
-      CREATE_IF_MISSING: true
-      PUBLIC_BASE_URL: https://exam.example.com
+    volumes:
+      - "./data:/data"
+      - "./config.toml:/app/config.toml:ro"
 ```
 
 - 迁移：`standalone` 启动执行；`cluster` 由 Job 执行。
 - 备份：`standalone` 复制 `exam.db`（先 WAL checkpoint）；`cluster` 用 `pg_dump`。
 - 健康检查：`/healthz`（存活）、`/readyz`（数据库 + 存储）。
 - 日志：stdout JSON。
-- 外网访问：反向代理 / 隧道均可；二维码链接基于 `PUBLIC_BASE_URL` 生成。
+- 外网访问：反向代理 / 隧道均可；二维码链接基于配置文件中的 `server.public_base_url` 生成。
 
 ---
 

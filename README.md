@@ -24,7 +24,7 @@ cp deploy/config.example.toml config.toml
 ./target/debug/server config.toml
 ```
 
-配置优先级：内置默认值 < TOML 文件 < 环境变量（`MODE` / `DB_DSN` / `REDIS_URL` / `PUBLIC_BASE_URL` / `CREATE_IF_MISSING`）。
+配置优先级：内置默认值 < TOML 文件（启动时的第一个命令行参数）。不再从环境变量读取配置。
 
 ## 目录结构
 

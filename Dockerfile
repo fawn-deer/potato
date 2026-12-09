@@ -54,13 +54,10 @@ RUN apk add --no-cache ca-certificates tzdata \
 WORKDIR /app
 COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/server ./server
 COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/job ./job
-COPY deploy/config.example.toml ./config.toml
+COPY deploy/config.toml ./config.toml
 USER potato
 VOLUME ["/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD wget -q -O- http://127.0.0.1:8080/healthz >/dev/null || exit 1
-ENV DB_DSN=sqlite:///data/exam.db \
-    CREATE_IF_MISSING=true \
-    PUBLIC_BASE_URL=http://localhost:8080
 ENTRYPOINT ["./server"]

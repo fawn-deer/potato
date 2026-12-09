@@ -1,6 +1,6 @@
-//! 运行配置：从文件与环境变量加载，提供默认值。
+//! 运行配置：从内置默认值与可选 TOML 文件加载。
 
-use figment::providers::{Env, Format, Toml};
+use figment::providers::{Format, Toml};
 
 use figment::Figment;
 use potato_core::sampling::MultiScoreStrategy;
@@ -167,7 +167,7 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
-    /// 从指定路径加载 TOML 配置，并使用环境变量覆盖。
+    /// 从内置默认值与可选 TOML 文件加载配置。
     pub fn load(path: Option<&str>) -> anyhow::Result<Self> {
         let mut figment = Figment::from(figment::providers::Serialized::defaults(
             AppConfig::default(),
@@ -175,24 +175,6 @@ impl AppConfig {
         if let Some(p) = path {
             figment = figment.merge(Toml::file(p));
         }
-        figment = figment.merge(
-            Env::raw()
-                .only(&[
-                    "MODE",
-                    "DB_DSN",
-                    "CREATE_IF_MISSING",
-                    "REDIS_URL",
-                    "PUBLIC_BASE_URL",
-                ])
-                .map(|k| match k.as_str() {
-                    "MODE" => "mode.mode".into(),
-                    "DB_DSN" => "database.dsn".into(),
-                    "CREATE_IF_MISSING" => "database.create_if_missing".into(),
-                    "REDIS_URL" => "redis.url".into(),
-                    "PUBLIC_BASE_URL" => "server.public_base_url".into(),
-                    other => other.into(),
-                }),
-        );
         Ok(figment.extract()?)
     }
 }
