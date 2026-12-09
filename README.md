@@ -1,0 +1,39 @@
+# potato
+
+培训考试系统（本地/私有化部署，单组织单租户，仅中文）。
+
+- 技术栈：Rust（axum + sea-orm）+ React（Vite）
+- 详细设计见 `docs/考试系统自研Spec-Rust.md`
+
+## 文档
+
+| 文件 | 说明 |
+| --- | --- |
+| `docs/考试系统需求文档.md` | 需求与实现文档（FR 编号、数据模型、风险） |
+| `docs/考试系统自研Spec-Rust.md` | Rust 实现规格（DDL / API / 流程 / 验收） |
+| `docs/考试系统原型.html` | 单文件可交互原型（后台 + 考生端 H5） |
+
+## 目录结构
+
+```
+potato/
+├── crates/
+│   ├── api/           # axum 应用（server / job 入口、router、state、middleware、handler）
+│   ├── core/          # 纯业务逻辑：scoring / sampling / rules / error
+│   ├── entity/        # sea-orm 数据模型
+│   ├── db/            # 连接、仓储实现、方言分支
+│   ├── migration/     # sea-orm-migration
+│   ├── jobs/          # ticker、租约锁、两阶段结算
+│   ├── queue/         # 进程内异步判分队列
+│   ├── store/         # Store trait + memory / redis
+│   └── types/         # DTO + utoipa schema
+├── migrations/
+├── web/
+│   ├── admin/         # 管理端（考试管理、题库、试卷、系统设置）
+│   ├── exam/          # 考生端 H5
+│   └── shared/
+├── deploy/
+└── docs/
+```
+
+依赖方向：`api → core → db`；`jobs`、`queue` 复用 `core`；`core` 不引入 ORM，判分与抽题可脱离数据库单测。
