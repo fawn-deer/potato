@@ -648,8 +648,10 @@ pub async fn export_results(
             r.switch_count,
         ));
     }
-    let filename = format!("成绩导出-{}.csv", exam.session_name);
-    let disposition = format!("attachment; filename*=UTF-8''{filename}");
+    let disposition = crate::download::attachment(
+        &format!("成绩导出-{}.csv", exam.session_name),
+        "results.csv",
+    );
     Ok((
         [
             ("content-type", "text/csv; charset=utf-8".to_owned()),

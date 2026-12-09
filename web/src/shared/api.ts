@@ -86,7 +86,14 @@ export function qs(params?: Record<string, string | number | boolean | undefined
   return s ? '?' + s : '';
 }
 
-/** 请求二进制资源（Excel / PNG），返回 Blob。 */
+/**
+ * 请求二进制资源（Excel / PNG），返回 Blob。
+ *
+ * 后端业务错误（含未登录 40101）通常以 HTTP 200 + JSON 信封返回，
+ * 若直接当文件下载，用户只会拿到一个损坏的 xlsx/csv。因此这里先看
+ * content-type：JSON 响应一律按信封解析并交给 assertOk 抛错，
+ * 错误文案直接取自后端 message，绝不把错误内容包装成 Blob。
+ */
 async function requestBinary(
   path: string,
   opts?: { method?: 'GET' | 'POST'; body?: BodyInit; headers?: Record<string, string> },
@@ -94,12 +101,33 @@ async function requestBinary(
   const sid = getAdminSid();
   const headers: Record<string, string> = { ...(opts?.headers || {}) };
   if (sid) headers['X-Session-Id'] = sid;
-  const res = await fetch(path, {
-    method: opts?.method ?? 'GET',
-    headers,
-    body: opts?.body,
-    credentials: 'omit',
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: opts?.method ?? 'GET',
+      headers,
+      body: opts?.body,
+      credentials: 'omit',
+    });
+  } catch {
+    throw new ApiError(50001, '无法连接后端服务，请检查网络');
+  }
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    let env: ApiEnvelope<unknown>;
+    try {
+      env = await res.json() as ApiEnvelope<unknown>;
+    } catch {
+      throw new ApiError(50001, '下载失败：服务端返回了非文件内容');
+    }
+    if (!env || typeof env !== 'object' || typeof env.code !== 'number') {
+      throw new ApiError(50001, '下载失败：服务端返回了非文件内容');
+    }
+    // 业务码非零时抛出后端 message；40101 会清会话并跳登录。
+    assertOk(env, 'admin');
+    // 业务码为 0 却仍是 JSON，说明服务端并未返回文件，不能当文件保存。
+    throw new ApiError(50001, '下载失败：服务端返回了非文件内容');
+  }
   if (!res.ok) throw new ApiError(50001, `下载失败（HTTP ${res.status}）`);
   return res.blob();
 }

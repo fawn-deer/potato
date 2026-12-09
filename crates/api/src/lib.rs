@@ -1,6 +1,7 @@
 //! 培训考试系统 Web 层：HTTP 路由、处理器、启动入口。
 
 pub mod config;
+pub mod download;
 pub mod dto;
 pub mod error;
 pub mod excel;

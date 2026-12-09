@@ -412,8 +412,14 @@ pub async fn export_questions(
         csv.push_str(&cells.join(","));
         csv.push('\n');
     }
-    let filename = format!("题目导出-{}.csv", query.bank_id.map(|id| id.to_string()).unwrap_or_else(|| "全部".to_owned()));
-    let disposition = format!("attachment; filename*=UTF-8''{filename}");
+    let (label, ascii_label) = match query.bank_id {
+        Some(id) => (id.to_string(), id.to_string()),
+        None => ("全部".to_owned(), "all".to_owned()),
+    };
+    let disposition = crate::download::attachment(
+        &format!("题目导出-{label}.csv"),
+        &format!("questions-{ascii_label}.csv"),
+    );
     Ok((
         [
             ("content-type", "text/csv; charset=utf-8".to_owned()),
@@ -445,8 +451,7 @@ pub async fn question_template(
     _admin: Admin,
 ) -> Result<impl axum::response::IntoResponse, crate::error::ApiError> {
     let bytes = crate::excel::question_template()?;
-    let filename = "题目导入模板.xlsx";
-    let disposition = format!("attachment; filename*=UTF-8''{filename}");
+    let disposition = crate::download::attachment("题目导入模板.xlsx", "question-template.xlsx");
     Ok((
         [
             ("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_owned()),
