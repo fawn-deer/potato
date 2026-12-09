@@ -27,6 +27,7 @@ export function InitPage() {
   }
 
   function submit() {
+    if (busy) return;
     setErr('');
     if (!username.trim() || !password) { setErr('账号与密码必填'); return; }
     if (password !== confirm) { setErr('两次输入的密码不一致'); return; }
@@ -53,11 +54,13 @@ export function InitPage() {
         <div className="login-logo">考</div>
         <h2>系统初始化</h2>
         <p className="sub">首次使用，请创建管理员账号</p>
-        <Field label="账号"><input value={username} onChange={e => setUsername(e.target.value)} placeholder="请输入管理员账号" /></Field>
-        <Field label="密码"><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="请输入密码" /></Field>
-        <Field label="确认密码"><input type="password" value={confirm} onChange={e => setConfirm(e.target.value)} placeholder="请再次输入密码" /></Field>
-        {err && <div className="err-line show">{err}</div>}
-        <button className="btn btn-block" disabled={busy} onClick={submit}>{busy ? '创建中…' : '创建管理员并进入'}</button>
+        <form className="login-form" onSubmit={e => { e.preventDefault(); submit(); }}>
+          <Field label="账号"><input value={username} onChange={e => setUsername(e.target.value)} placeholder="请输入管理员账号" /></Field>
+          <Field label="密码"><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="请输入密码" /></Field>
+          <Field label="确认密码"><input type="password" value={confirm} onChange={e => setConfirm(e.target.value)} placeholder="请再次输入密码" /></Field>
+          {err && <div className="err-line show">{err}</div>}
+          <button type="submit" className="btn btn-block" disabled={busy}>{busy ? '创建中…' : '创建管理员并进入'}</button>
+        </form>
       </div>
     </div>
   );

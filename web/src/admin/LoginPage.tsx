@@ -54,10 +54,12 @@ export function LoginPage() {
         <div className="login-logo">考</div>
         <h2>培训考试系统</h2>
         <p className="sub">管理端登录 · 请用管理员账号进入</p>
-        <Field label="账号"><input value={u} onChange={e => setU(e.target.value)} placeholder="请输入账号" /></Field>
-        <Field label="密码"><input type="password" value={p} onChange={e => setP(e.target.value)} placeholder="请输入密码" /></Field>
-        {err && <div className="err-line show">{err}</div>}
-        <button className="btn btn-block" onClick={submit}>登录</button>
+        <form className="login-form" onSubmit={e => { e.preventDefault(); submit(); }}>
+          <Field label="账号"><input value={u} onChange={e => setU(e.target.value)} placeholder="请输入账号" /></Field>
+          <Field label="密码"><input type="password" value={p} onChange={e => setP(e.target.value)} placeholder="请输入密码" /></Field>
+          {err && <div className="err-line show">{err}</div>}
+          <button type="submit" className="btn btn-block">登录</button>
+        </form>
       </div>
     </div>
   );

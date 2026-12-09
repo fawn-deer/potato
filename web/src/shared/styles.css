@@ -192,6 +192,7 @@ td b{color:var(--ink);font-weight:600}
 .login-card h2{margin:0 0 6px;font-size:21px}
 .login-card .sub{color:var(--ink-3);font-size:13px;margin:0 0 24px}
 .login-card .field{margin-bottom:14px}
+.login-form{margin:0}
 
 /* ---------- 考生端 H5 ---------- */
 .exam-wrap{display:flex;justify-content:center;padding:26px 16px 48px;gap:26px;flex-wrap:wrap;align-items:flex-start}
