@@ -6,9 +6,7 @@ edition.workspace = true
 [dependencies]
 potato-core.workspace = true
 potato-store.workspace = true
-potato-db.workspace = true
 tokio.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 tracing.workspace = true
-serde_json.workspace = true

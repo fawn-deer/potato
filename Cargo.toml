@@ -15,7 +15,6 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
 
 [workspace.dependencies]
 # 内部 crate
@@ -38,16 +37,11 @@ chrono = { version = "0.4.45", features = ["serde", "clock"] }
 ulid = "3.0.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
-figment = { version = "0.10.19", features = ["toml", "env"] }
-validator = { version = "0.21.0", features = ["derive"] }
-mockall = "0.15.0"
+figment = { version = "0.10.19", features = ["toml"] }
 
 # Web
 axum = "0.8.9"
 tower = "0.5.3"
-tower-http = { version = "0.7.1", features = ["trace", "cors", "compression-full", "fs"] }
-utoipa = { version = "6.0.0", features = ["axum_extras", "chrono"] }
-utoipa-swagger-ui = { version = "10.0.2", features = ["axum"] }
 rust-embed = "8.14.0"
 
 # 数据库

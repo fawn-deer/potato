@@ -8,7 +8,6 @@ potato-core.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
 chrono.workspace = true
-tracing.workspace = true
 fred = { workspace = true, optional = true }
 
 [features]

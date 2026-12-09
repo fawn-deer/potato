@@ -36,11 +36,10 @@
 | --- | --- | --- |
 | 运行时 | tokio 1.54 | 全功能 |
 | Web | axum 0.8.9 | 路由、提取器、中间件 |
-| 中间件 | tower 0.5 / tower-http 0.7 | trace、cors、compression |
+| 中间件 | tower 0.5 | axum 底层中间件栈 |
 | ORM | sea-orm 2.0.4 | sqlx-sqlite / sqlx-postgres / sqlx-mysql |
 | 迁移 | sea-orm-migration 2.0.4 | Rust 写迁移，自动适配方言 |
 | 序列化 | serde 1.0 / serde_json 1.0 | |
-| 校验 | validator 0.21 | 入参校验 |
 | 错误 | thiserror 2.0 + anyhow 1.0 | 领域错误与基础设施错误分离 |
 | 日志 | tracing 0.1 / tracing-subscriber 0.3 | JSON 输出 |
 | 配置 | figment 0.10 | 内置默认值 + TOML 文件（不使用环境变量） |
@@ -49,13 +48,11 @@
 | Excel | calamine 0.40（读）/ rust_xlsxwriter 0.105（写） | 名单导入；题库导出；成绩导出 CSV |
 | 二维码 | qrcode 0.15 + image 0.25 | 内容为考试链接 `/e/{public_id}` |
 | ULID | ulid 3.0 | 26 位对外标识：考试、答卷、逐题答案 |
-| OpenAPI | utoipa 6.0 + utoipa-swagger-ui 10.0 | 供前端生成类型 |
 | 静态资源 | rust-embed 8.14 | 打包 `web/dist` |
 | 存储 | 自实现 `Store` trait | 内存 / Redis 两套实现 |
 | Redis | fred 10.1 | 仅 `cluster` 模式启用 |
 | 文件锁 | fs2 0.4 | `standalone` 防止同机重复启动 |
-| 测试 | sea-orm MockDatabase + mockall 0.15 | 单测不连库，集成测双库；testcontainers 未纳入依赖，集成测试用真实 DSN 手动跑 |
-| Mock | mockall 0.15 | trait 模拟（JobScheduler/仓储单测） |
+| 测试 | sea-orm MockDatabase | 单测不连库，集成测双库；testcontainers 未纳入依赖，集成测试用真实 DSN 手动跑 |
 
 ---
 
@@ -85,7 +82,7 @@ exam/
 │   ├── jobs/                      # ticker、租约锁、两阶段结算
 │   ├── queue/                     # 进程内异步判分队列
 │   ├── store/                     # Store trait + memory / redis
-│   └── types/                     # DTO + utoipa schema
+│   └── types/                     # DTO / 信封结构
 ├── migrations/
 ├── web/                           # Vite + React
 │   ├── admin/                     # 管理端（4 个一级导航）
