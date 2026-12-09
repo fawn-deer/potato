@@ -1,0 +1,16 @@
+[package]
+name = "potato-store"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+potato-core.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+fred = { workspace = true, optional = true }
+
+[features]
+default = []
+redis = ["fred"]

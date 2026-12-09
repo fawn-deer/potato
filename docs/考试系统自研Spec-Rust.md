@@ -1,6 +1,6 @@
 # 培训考试系统 自研 Spec（Rust）
 
-版本：v2.3（按当前需求文档与交互原型重整理；含卷面冻结、考试预览与动态须知）
+版本：v2.4（依赖升级至 crates.io 最新版本；含卷面冻结、考试预览与动态须知）
 日期：2026-12-09
 配套：《考试系统需求文档.md》《考试系统原型.html》
 
@@ -32,28 +32,28 @@
 
 ## 2. 技术栈
 
-| 层 | 选型 | 说明 |
+| 层 | 选型（crates.io 最新版本，2026-12-09） | 说明 |
 | --- | --- | --- |
-| 运行时 | tokio | 全功能 |
-| Web | axum 0.8 | 路由、提取器、中间件 |
-| 中间件 | tower / tower-http | trace、cors、compression |
-| ORM | sea-orm 1.1 | sqlx-sqlite / sqlx-postgres / sqlx-mysql |
-| 迁移 | sea-orm-migration | Rust 写迁移，自动适配方言 |
-| 序列化 | serde / serde_json | |
-| 校验 | validator | 入参校验 |
-| 错误 | thiserror + anyhow | 领域错误与基础设施错误分离 |
-| 日志 | tracing / tracing-subscriber | JSON 输出 |
-| 配置 | figment | 文件 + 环境变量 |
-| 时间 | chrono | 统一 UTC |
-| 密码 | argon2 | 管理员口令、本场统一口令 |
-| Excel | calamine（读）/ rust_xlsxwriter（写） | 名单导入；题库导出；成绩导出 CSV |
-| 二维码 | qrcode + image | 内容为考试链接 `/e/{public_id}` |
-| ULID | ulid | 26 位对外标识：考试、答卷、逐题答案 |
-| OpenAPI | utoipa + utoipa-swagger-ui | 供前端生成类型 |
-| 静态资源 | rust-embed | 打包 `web/dist` |
+| 运行时 | tokio 1.54 | 全功能 |
+| Web | axum 0.8.9 | 路由、提取器、中间件 |
+| 中间件 | tower 0.5 / tower-http 0.7 | trace、cors、compression |
+| ORM | sea-orm 2.0.4 | sqlx-sqlite / sqlx-postgres / sqlx-mysql |
+| 迁移 | sea-orm-migration 2.0.4 | Rust 写迁移，自动适配方言 |
+| 序列化 | serde 1.0 / serde_json 1.0 | |
+| 校验 | validator 0.21 | 入参校验 |
+| 错误 | thiserror 2.0 + anyhow 1.0 | 领域错误与基础设施错误分离 |
+| 日志 | tracing 0.1 / tracing-subscriber 0.3 | JSON 输出 |
+| 配置 | figment 0.10 | 文件 + 环境变量 |
+| 时间 | chrono 0.4 | 统一 UTC |
+| 密码 | argon2 0.6 | 管理员口令、本场统一口令 |
+| Excel | calamine 0.40（读）/ rust_xlsxwriter 0.105（写） | 名单导入；题库导出；成绩导出 CSV |
+| 二维码 | qrcode 0.15 + image 0.25 | 内容为考试链接 `/e/{public_id}` |
+| ULID | ulid 3.0 | 26 位对外标识：考试、答卷、逐题答案 |
+| OpenAPI | utoipa 6.0 + utoipa-swagger-ui 10.0 | 供前端生成类型 |
+| 静态资源 | rust-embed 8.14 | 打包 `web/dist` |
 | 存储 | 自实现 `Store` trait | 内存 / Redis 两套实现 |
-| Redis | fred | 仅 `cluster` 模式启用 |
-| 文件锁 | fs2 | `standalone` 防止同机重复启动 |
+| Redis | fred 10.1 | 仅 `cluster` 模式启用 |
+| 文件锁 | fs2 0.4 | `standalone` 防止同机重复启动 |
 | 测试 | sea-orm MockDatabase + testcontainers | 单测不连库，集成测双库 |
 
 ---

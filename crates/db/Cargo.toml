@@ -1,0 +1,17 @@
+[package]
+name = "potato-db"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+potato-core.workspace = true
+potato-entity.workspace = true
+sea-orm.workspace = true
+sea-orm-migration.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+ulid.workspace = true

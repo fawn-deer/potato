@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/types",
+  "crates/core",
+  "crates/entity",
+  "crates/db",
+  "crates/migration",
+  "crates/store",
+  "crates/jobs",
+  "crates/queue",
+  "crates/api",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+# 内部 crate
+potato-types = { path = "crates/types" }
+potato-core = { path = "crates/core" }
+potato-entity = { path = "crates/entity" }
+potato-db = { path = "crates/db" }
+potato-store = { path = "crates/store" }
+potato-jobs = { path = "crates/jobs" }
+potato-queue = { path = "crates/queue" }
+
+# 基础（均为 crates.io 当前最新版本，2026-12-09 查询）
+tokio = { version = "1.54.1", features = ["full"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+chrono = { version = "0.4.45", features = ["serde", "clock"] }
+ulid = "3.0.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+figment = { version = "0.10.19", features = ["toml", "env"] }
+validator = { version = "0.21.0", features = ["derive"] }
+mockall = "0.15.0"
+
+# Web
+axum = "0.8.9"
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["trace", "cors", "compression-full", "fs"] }
+utoipa = { version = "6.0.0", features = ["axum_extras", "chrono"] }
+utoipa-swagger-ui = { version = "10.0.2", features = ["axum"] }
+rust-embed = "8.14.0"
+
+# 数据库
+sea-orm = { version = "2.0.4", features = ["sqlx-sqlite", "sqlx-postgres", "sqlx-mysql", "runtime-tokio", "macros", "mock"] }
+sea-orm-migration = { version = "2.0.4", features = ["sqlx-sqlite", "sqlx-postgres", "sqlx-mysql", "runtime-tokio"] }
+
+# 安全 / 文件 / 存储
+argon2 = "0.6.0"
+fred = "10.1.0"
+calamine = "0.40.0"
+rust_xlsxwriter = "0.105.0"
+qrcode = "0.15.0"
+image = "0.25.10"
+fs2 = "0.4.3"
