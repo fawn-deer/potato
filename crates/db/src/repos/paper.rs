@@ -4,7 +4,10 @@ use potato_core::sampling::{
     Difficulty, FrozenOption, FrozenPaper, FrozenPart, FrozenQuestion, PartKind, QuestionType,
 };
 use potato_core::{AppError, AppResult};
-use potato_entity::{paper, paper_part, question, question_option};
+use potato_entity::{
+    enums::{Difficulty as EntityDifficulty, PartKind as EntityPartKind, QuestionType as EntityQuestionType, RecordStatus},
+    paper, paper_part, question, question_option,
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
@@ -80,17 +83,73 @@ pub async fn create(db: &DatabaseConnection, name: &str, total_score_x100: i64) 
         total_score_x100: Set(total_score_x100),
         shuffle_questions: Set(0),
         shuffle_options: Set(0),
-        status: Set(1),
+        status: Set(RecordStatus::Enabled),
         created_at: Set(now_rfc3339()),
         ..Default::default()
     };
     active.insert(db).await.map_err(map_err)
 }
 
+/// 题型转换为实体枚举。
+fn to_entity_question_type(q: QuestionType) -> EntityQuestionType {
+    match q {
+        QuestionType::Radio => EntityQuestionType::Radio,
+        QuestionType::Multiple => EntityQuestionType::Multiple,
+        QuestionType::Judge => EntityQuestionType::Judge,
+        QuestionType::Essay => EntityQuestionType::Essay,
+    }
+}
+
+/// 难度转换为实体枚举。
+fn to_entity_difficulty(d: Difficulty) -> EntityDifficulty {
+    match d {
+        Difficulty::Easy => EntityDifficulty::Easy,
+        Difficulty::Medium => EntityDifficulty::Medium,
+        Difficulty::Hard => EntityDifficulty::Hard,
+    }
+}
+
+/// 条目类型转换为实体枚举。
+fn to_entity_part_kind(k: PartKind) -> EntityPartKind {
+    match k {
+        PartKind::Fixed => EntityPartKind::Fixed,
+        PartKind::Random => EntityPartKind::Random,
+        PartKind::Adhoc => EntityPartKind::Adhoc,
+    }
+}
+
+/// 条目类型从实体枚举转换。
+fn from_entity_part_kind(k: EntityPartKind) -> PartKind {
+    match k {
+        EntityPartKind::Fixed => PartKind::Fixed,
+        EntityPartKind::Random => PartKind::Random,
+        EntityPartKind::Adhoc => PartKind::Adhoc,
+    }
+}
+
+/// 题型从实体枚举转换。
+fn from_entity_question_type(q: EntityQuestionType) -> QuestionType {
+    match q {
+        EntityQuestionType::Radio => QuestionType::Radio,
+        EntityQuestionType::Multiple => QuestionType::Multiple,
+        EntityQuestionType::Judge => QuestionType::Judge,
+        EntityQuestionType::Essay => QuestionType::Essay,
+    }
+}
+
+/// 难度从实体枚举转换。
+fn from_entity_difficulty(d: EntityDifficulty) -> Difficulty {
+    match d {
+        EntityDifficulty::Easy => Difficulty::Easy,
+        EntityDifficulty::Medium => Difficulty::Medium,
+        EntityDifficulty::Hard => Difficulty::Hard,
+    }
+}
+
 /// 组卷条目写入 DTO。
 #[derive(Debug, Clone)]
 pub struct PartInput {
-    pub kind: String,
+    pub kind: PartKind,
     /// 题目自增 ID。
     pub question_id: Option<i32>,
     /// 自建题快照 JSON 字符串。
@@ -100,9 +159,9 @@ pub struct PartInput {
     /// 所属题库自增 ID。
     pub bank_id: Option<i32>,
     /// 题目类型字符串。
-    pub question_type: Option<String>,
+    pub question_type: Option<QuestionType>,
     /// 难度字符串。
-    pub difficulty: Option<String>,
+    pub difficulty: Option<Difficulty>,
     /// 抽取数量。
     pub count: Option<i64>,
     /// 单题分值，单位百分之一分。
@@ -147,18 +206,15 @@ pub async fn save(
         .await
         .map_err(map_err)?;
     for part in parts {
-        if !["fixed", "random", "adhoc"].contains(&part.kind.as_str()) {
-            return Err(AppError::BadRequest(format!("非法组卷条目类型: {}", part.kind)));
-        }
         let active = paper_part::ActiveModel {
             paper_id: Set(id),
-            kind: Set(part.kind),
+            kind: Set(to_entity_part_kind(part.kind)),
             question_id: Set(part.question_id),
             adhoc_snapshot: Set(part.adhoc_snapshot),
             score_x100: Set(part.score_x100),
             bank_id: Set(part.bank_id),
-            question_type: Set(part.question_type),
-            difficulty: Set(part.difficulty),
+            question_type: Set(part.question_type.map(to_entity_question_type)),
+            difficulty: Set(part.difficulty.map(to_entity_difficulty)),
             count: Set(part.count),
             per_score_x100: Set(part.per_score_x100),
             sort: Set(part.sort),
@@ -207,7 +263,7 @@ pub async fn copy(db: &DatabaseConnection, id: i32) -> AppResult<PaperWithParts>
         total_score_x100: Set(src.paper.total_score_x100),
         shuffle_questions: Set(src.paper.shuffle_questions),
         shuffle_options: Set(src.paper.shuffle_options),
-        status: Set(1),
+        status: Set(RecordStatus::Enabled),
         created_at: Set(now_rfc3339()),
         ..Default::default()
     };
@@ -255,16 +311,13 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
         let per_score = part.per_score_x100.unwrap_or(0);
         let count = part.count.unwrap_or(0);
         let mut fp = FrozenPart {
-            kind: part
-                .kind
-                .parse::<PartKind>()
-                .map_err(|_| AppError::PaperInvalid(format!("非法组卷类型: {}", part.kind)))?,
+            kind: from_entity_part_kind(part.kind),
             score_x100: score,
             per_score_x100: per_score,
             count,
             bank_id: part.bank_id.map(i64::from),
-            question_type: part.question_type.as_deref().map(QuestionType::from),
-            difficulty: part.difficulty.as_deref().filter(|s| !s.is_empty()).map(Difficulty::from),
+            question_type: part.question_type.map(from_entity_question_type),
+            difficulty: part.difficulty.map(from_entity_difficulty),
             question: None,
             pool: Vec::new(),
             sort: i64::from(part.sort),
@@ -287,11 +340,11 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
                 if let Some(bid) = part.bank_id {
                     q = q.filter(question::Column::BankId.eq(bid));
                 }
-                if let Some(t) = part.question_type.as_deref().filter(|s| !s.is_empty()) {
-                    q = q.filter(question::Column::Type.eq(t));
+                if let Some(t) = part.question_type {
+                    q = q.filter(question::Column::Type.eq(to_entity_question_type(t)));
                 }
-                if let Some(d) = part.difficulty.as_deref().filter(|s| !s.is_empty()) {
-                    q = q.filter(question::Column::Difficulty.eq(d));
+                if let Some(d) = part.difficulty {
+                    q = q.filter(question::Column::Difficulty.eq(to_entity_difficulty(d)));
                 }
                 let candidates = q
                     .order_by_asc(question::Column::Id)
@@ -348,13 +401,13 @@ async fn freeze_question(
     }
     Ok(FrozenQuestion {
         public_id: format!("q-{qid}"),
-        qtype: QuestionType::from(q.r#type.as_str()),
+        qtype: from_entity_question_type(q.r#type),
         stem: q.stem,
         options,
         answer,
         analysis: q.analysis.unwrap_or_default(),
         score_x100,
-        difficulty: Difficulty::from(q.difficulty.as_str()),
+        difficulty: from_entity_difficulty(q.difficulty),
     })
 }
 
@@ -399,17 +452,13 @@ fn parse_adhoc(snapshot: &str, score: i64) -> AppResult<FrozenQuestion> {
         } else {
             adhoc.public_id
         },
-        qtype: adhoc.qtype.parse().map_err(|_| AppError::PaperInvalid("自建题题型非法".into()))?,
+        qtype: QuestionType::parse(&adhoc.qtype),
         stem: adhoc.stem,
         options,
         answer: adhoc.answer,
         analysis: adhoc.analysis,
         score_x100: score,
-        difficulty: if adhoc.difficulty.is_empty() {
-            Difficulty::Medium
-        } else {
-            adhoc.difficulty.parse().map_err(|_| AppError::PaperInvalid("自建题难度非法".into()))?
-        },
+        difficulty: Difficulty::parse(&adhoc.difficulty),
     })
 }
 

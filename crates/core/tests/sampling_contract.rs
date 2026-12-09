@@ -289,9 +289,9 @@ fn paper_stat_counts_random_by_count_without_sampling() {
     );
     let stat = paper_stat(&p);
     assert_eq!(stat.total_count, 4);
-    assert_eq!(stat.counts.get("radio"), Some(&1));
-    assert_eq!(stat.counts.get("multiple"), Some(&2));
-    assert_eq!(stat.counts.get("essay"), Some(&1));
+    assert_eq!(stat.counts.get(&QuestionType::Radio), Some(&1));
+    assert_eq!(stat.counts.get(&QuestionType::Multiple), Some(&2));
+    assert_eq!(stat.counts.get(&QuestionType::Essay), Some(&1));
     assert_eq!(stat.total_score_x100, 2000 + 2 * 700 + 1000);
 }
 

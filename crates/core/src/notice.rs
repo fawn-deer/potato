@@ -3,7 +3,7 @@
 //! 固定条目按预定义顺序输出，条件条目在对应条件成立时出现；补充须知按行追加。
 //! 分数以整数百分之一分存储，展示时换算为一位小数。
 
-use crate::sampling::{MultiScoreStrategy, PaperStat};
+use crate::sampling::{MultiScoreStrategy, PaperStat, QuestionType};
 
 /// 须知生成所需的考试与试卷配置。
 pub struct NoticeInput<'a> {
@@ -29,20 +29,12 @@ fn fmt_score(x100: i64) -> String {
 
 /// 汇总各题型的题量，题量为 0 的题型不返回。
 fn type_counts(stat: &PaperStat) -> Vec<(&'static str, i64)> {
-    let get = |keys: &[&str]| -> i64 {
-        keys.iter()
-            .map(|k| stat.counts.get(*k).copied().unwrap_or(0))
-            .sum()
-    };
-    let radio = get(&["radio", "single", "single_choice"]);
-    let multiple = get(&["multiple", "multi", "checkbox", "multiple_choice"]);
-    let judge = get(&["judge", "true_false", "boolean"]);
-    let subjective = get(&["essay", "subjective", "text"]);
+    let get = |qtype: QuestionType| stat.counts.get(&qtype).copied().unwrap_or(0);
     vec![
-        ("单选", radio),
-        ("多选", multiple),
-        ("判断", judge),
-        ("主观", subjective),
+        ("单选", get(QuestionType::Radio)),
+        ("多选", get(QuestionType::Multiple)),
+        ("判断", get(QuestionType::Judge)),
+        ("主观", get(QuestionType::Essay)),
     ]
     .into_iter()
     .filter(|(_, n)| *n > 0)
@@ -118,7 +110,7 @@ mod tests {
     fn stat(entries: &[(&str, i64)], total_score: i64, total_count: i64) -> PaperStat {
         let mut counts = HashMap::new();
         for (k, v) in entries {
-            counts.insert((*k).to_string(), *v);
+            counts.insert(QuestionType::from(*k), *v);
         }
         PaperStat {
             counts,

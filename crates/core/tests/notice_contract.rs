@@ -1,12 +1,12 @@
 //! 须知条目生成测试。分数入参单位为 ×100 整数。
 
 use potato_core::notice::NoticeInput;
-use potato_core::sampling::PaperStat;
+use potato_core::sampling::{PaperStat, QuestionType};
 use std::collections::HashMap;
 
-fn stat(counts: &[(&str, i64)], total_score_x100: i64, total_count: i64) -> PaperStat {
+fn stat(counts: &[(QuestionType, i64)], total_score_x100: i64, total_count: i64) -> PaperStat {
     PaperStat {
-        counts: counts.iter().map(|(k, v)| (k.to_string(), *v)).collect::<HashMap<_, _>>(),
+        counts: counts.iter().copied().collect::<HashMap<_, _>>(),
         total_score_x100,
         total_count,
     }
@@ -43,7 +43,7 @@ fn build_notice_items_for(
 
 #[test]
 fn notice_contains_duration_pass_score_and_total() {
-    let s = stat(&[("radio", 5)], 10000, 5);
+    let s = stat(&[(QuestionType::Radio, 5)], 10000, 5);
     let items = build_notice_items_for(120, 6000, &s, "no_partial", true, "");
     let text = items.join("\n");
     assert!(text.contains("120"), "{}", text);
@@ -54,7 +54,7 @@ fn notice_contains_duration_pass_score_and_total() {
 
 #[test]
 fn notice_question_type_breakdown_lists_only_nonzero() {
-    let s = stat(&[("radio", 2), ("multiple", 1), ("judge", 0), ("essay", 0)], 3000, 3);
+    let s = stat(&[(QuestionType::Radio, 2), (QuestionType::Multiple, 1), (QuestionType::Judge, 0), (QuestionType::Essay, 0)], 3000, 3);
     let items = build_notice_items_for(90, 1800, &s, "no_partial", true, "");
     assert!(items.iter().any(|l| l.contains("单选") && l.contains("2 题")));
     assert!(items.iter().any(|l| l.contains("多选") && l.contains("1 题")));
@@ -63,7 +63,7 @@ fn notice_question_type_breakdown_lists_only_nonzero() {
 
 #[test]
 fn notice_multi_strategy_changes_wording() {
-    let s = stat(&[("multiple", 2)], 2000, 2);
+    let s = stat(&[(QuestionType::Multiple, 2)], 2000, 2);
     let strict = build_notice_items_for(60, 1200, &s, "no_partial", true, "").join("\n");
     let half = build_notice_items_for(60, 1200, &s, "partial", true, "").join("\n");
     assert_ne!(strict, half);
@@ -73,8 +73,8 @@ fn notice_multi_strategy_changes_wording() {
 
 #[test]
 fn notice_subjective_item_appears_with_essay_only() {
-    let with = stat(&[("essay", 1)], 1000, 1);
-    let without = stat(&[("radio", 1)], 1000, 1);
+    let with = stat(&[(QuestionType::Essay, 1)], 1000, 1);
+    let without = stat(&[(QuestionType::Radio, 1)], 1000, 1);
     let a = build_notice_items_for(60, 600, &with, "no_partial", true, "").join("\n");
     let b = build_notice_items_for(60, 600, &without, "no_partial", true, "").join("\n");
     assert!(a.contains("主观题由管理员人工阅卷"));
@@ -83,7 +83,7 @@ fn notice_subjective_item_appears_with_essay_only() {
 
 #[test]
 fn notice_allow_query_toggles_result_wording() {
-    let s = stat(&[("radio", 1)], 1000, 1);
+    let s = stat(&[(QuestionType::Radio, 1)], 1000, 1);
     let yes = build_notice_items_for(60, 600, &s, "no_partial", true, "").join("\n");
     let no = build_notice_items_for(60, 600, &s, "no_partial", false, "").join("\n");
     assert_ne!(yes, no);
@@ -93,7 +93,7 @@ fn notice_allow_query_toggles_result_wording() {
 
 #[test]
 fn notice_extra_appended_line_by_line_trimmed_and_blanks_skipped() {
-    let s = stat(&[("radio", 1)], 1000, 1);
+    let s = stat(&[(QuestionType::Radio, 1)], 1000, 1);
     let items = build_notice_items_for(60, 600, &s, "no_partial", true, "  第一条  \n\n  第二条\t\n");
     assert_eq!(items[items.len() - 2], "第一条");
     assert_eq!(items[items.len() - 1], "第二条");
@@ -101,7 +101,7 @@ fn notice_extra_appended_line_by_line_trimmed_and_blanks_skipped() {
 
 #[test]
 fn notice_empty_extra_adds_nothing() {
-    let s = stat(&[("radio", 1)], 1000, 1);
+    let s = stat(&[(QuestionType::Radio, 1)], 1000, 1);
     let a = build_notice_items_for(60, 600, &s, "no_partial", true, "");
     let b = build_notice_items_for(60, 600, &s, "no_partial", true, "   \n\n  \t ");
     assert_eq!(a, b);
@@ -109,7 +109,7 @@ fn notice_empty_extra_adds_nothing() {
 
 #[test]
 fn notice_fixed_items_order_is_stable() {
-    let s = stat(&[("radio", 1), ("multiple", 1)], 2000, 2);
+    let s = stat(&[(QuestionType::Radio, 1), (QuestionType::Multiple, 1)], 2000, 2);
     let items = build_notice_items_for(60, 1200, &s, "partial", true, "补充");
     assert_eq!(items.last().unwrap(), "补充");
     let again = build_notice_items_for(60, 1200, &s, "partial", true, "补充");
@@ -118,7 +118,7 @@ fn notice_fixed_items_order_is_stable() {
 
 #[test]
 fn notice_score_format_one_decimal() {
-    let s = stat(&[("radio", 1)], 8650, 1);
+    let s = stat(&[(QuestionType::Radio, 1)], 8650, 1);
     let items = build_notice_items_for(60, 6000, &s, "no_partial", true, "");
     assert!(items[1].contains("总分 86.5 分"), "{}", items[1]);
 }

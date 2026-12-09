@@ -3,20 +3,22 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::enums::{ExamStatus, MultiScoreStrategy};
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "exam")]
 pub struct Model {
-    #[sea_orm(primary_key)]
     /// 自增主键。
+    #[sea_orm(primary_key)]
     pub id: i32,
-    #[sea_orm(unique)]
     /// 对外标识，26 位 ULID。
+    #[sea_orm(unique)]
     pub public_id: String,
-    /// 名称。
+    /// 考试名称。
     pub name: String,
     /// 场次名称。
     pub session_name: String,
-    /// 试卷自增 ID。
+    /// 关联试卷自增 ID。
     pub paper_id: i32,
     /// 最早进入时间，RFC3339 字符串。
     pub earliest_enter_at: String,
@@ -28,15 +30,17 @@ pub struct Model {
     pub notice: Option<String>,
     /// 及格线，单位百分之一分。
     pub pass_score_x100: i64,
-    /// argon2，本场统一口令
+    /// 本场统一口令 argon2 哈希。
     pub unified_password_hash: String,
-    /// NULL 跟随全局；no_partial / partial
-    pub multi_score_strategy: Option<String>,
-    /// 发布时冻结的卷面模板 JSON
+    /// 多选判分策略，空表示跟随全局。
+    pub multi_score_strategy: Option<MultiScoreStrategy>,
+    /// 冻结卷面模板 JSON 字符串。
     pub paper_template: Option<String>,
-    /// 0 草稿 1 已发布 2 进行中 3 已结束 4 待阅卷 5 已阅卷
-    pub status: i32,
+    /// 考试状态。
+    pub status: ExamStatus,
+    /// 创建时间，RFC3339 字符串。
     pub created_at: String,
+    /// 更新时间，RFC3339 字符串。
     pub updated_at: String,
 }
 

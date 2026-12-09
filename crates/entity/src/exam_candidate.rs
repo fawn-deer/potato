@@ -3,22 +3,24 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::enums::RecordStatus;
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "exam_candidate")]
 pub struct Model {
-    #[sea_orm(primary_key)]
     /// 自增主键。
+    #[sea_orm(primary_key)]
     pub id: i32,
-    /// exam_id 字段。
+    /// 所属考试自增 ID。
     pub exam_id: i32,
-    /// 名称。
+    /// 考生姓名。
     pub name: String,
-    /// 考生账号。
+    /// 考生账号，本场唯一。
     pub account: String,
     /// 企业或部门。
     pub dept: Option<String>,
-    /// 状态。
-    pub status: i32,
+    /// 启用状态。
+    pub status: RecordStatus,
     /// 允许作答次数上限。
     pub attempt_limit: i32,
     /// 已使用作答次数。

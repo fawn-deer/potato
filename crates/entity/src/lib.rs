@@ -8,6 +8,7 @@ pub mod answer_item;
 pub mod answer_sheet;
 pub mod app_setting;
 pub mod audit_log;
+pub mod enums;
 pub mod exam;
 pub mod exam_candidate;
 pub mod exam_event;

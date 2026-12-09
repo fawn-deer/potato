@@ -1,7 +1,7 @@
 //! 题库仓储。
 
 use potato_core::{AppError, AppResult};
-use potato_entity::{question, question_bank};
+use potato_entity::{enums::RecordStatus, question, question_bank};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -45,7 +45,7 @@ pub async fn create(
     let active = question_bank::ActiveModel {
         name: Set(name.trim().to_owned()),
         description: Set(description.map(str::to_owned)),
-        status: Set(1),
+        status: Set(RecordStatus::Enabled),
         created_at: Set(now_rfc3339()),
         ..Default::default()
     };

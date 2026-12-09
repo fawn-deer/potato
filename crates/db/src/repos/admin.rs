@@ -1,7 +1,7 @@
 //! 管理员与操作日志仓储。
 
 use potato_core::{AppError, AppResult};
-use potato_entity::{admin_user, audit_log};
+use potato_entity::{admin_user, audit_log, enums::{AuditAction, RecordStatus}};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -51,7 +51,7 @@ pub async fn create_admin(
     let active = admin_user::ActiveModel {
         username: Set(username.to_owned()),
         password_hash: Set(password_hash.to_owned()),
-        status: Set(1),
+        status: Set(RecordStatus::Enabled),
         created_at: Set(now_rfc3339()),
         ..Default::default()
     };
@@ -62,7 +62,7 @@ pub async fn create_admin(
 pub async fn update_admin(
     db: &DatabaseConnection,
     id: i32,
-    status: Option<i32>,
+    status: Option<RecordStatus>,
     password_hash: Option<&str>,
 ) -> AppResult<admin_user::Model> {
     let model = get_admin_by_id(db, id)
@@ -70,9 +70,6 @@ pub async fn update_admin(
         .ok_or_else(|| AppError::NotFound(format!("管理员 {id} 不存在")))?;
     let mut active: admin_user::ActiveModel = model.into();
     if let Some(s) = status {
-        if s != 0 && s != 1 {
-            return Err(AppError::BadRequest("status 只能是 0 或 1".into()));
-        }
         active.status = Set(s);
     }
     if let Some(h) = password_hash {
@@ -86,14 +83,14 @@ pub async fn update_admin(
 pub async fn insert_audit(
     db: &DatabaseConnection,
     operator: &str,
-    action: &str,
+    action: AuditAction,
     target: Option<&str>,
     detail: Option<&str>,
     ip: Option<&str>,
 ) -> AppResult<()> {
     let active = audit_log::ActiveModel {
         operator: Set(operator.to_owned()),
-        action: Set(action.to_owned()),
+        action: Set(action),
         target: Set(target.map(str::to_owned)),
         detail: Set(detail.map(str::to_owned)),
         ip: Set(ip.map(str::to_owned)),

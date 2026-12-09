@@ -3,23 +3,29 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::enums::{Difficulty, QuestionType, RecordStatus};
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "question")]
 pub struct Model {
-    #[sea_orm(primary_key)]
     /// 自增主键。
+    #[sea_orm(primary_key)]
     pub id: i32,
     /// 所属题库自增 ID。
     pub bank_id: i32,
-    /// radio / multiple / judge / essay
-    pub r#type: String,
+    /// 题目类型。
+    pub r#type: QuestionType,
+    /// 题干文本。
     pub stem: String,
-    /// 分数 ×100
+    /// 分值，单位百分之一分。
     pub score_x100: i64,
+    /// 解析文本。
     pub analysis: Option<String>,
-    /// easy / medium / hard
-    pub difficulty: String,
-    pub status: i32,
+    /// 题目难度。
+    pub difficulty: Difficulty,
+    /// 启用状态。
+    pub status: RecordStatus,
+    /// 创建时间，RFC3339 字符串。
     pub created_at: String,
 }
 

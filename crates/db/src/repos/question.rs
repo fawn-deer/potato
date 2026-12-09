@@ -1,7 +1,7 @@
 //! 题目与选项仓储。
 
 use potato_core::{AppError, AppResult};
-use potato_entity::{question, question_option};
+use potato_entity::{enums::{Difficulty, QuestionType, RecordStatus}, question, question_option};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
@@ -115,7 +115,7 @@ pub async fn options_of(
 pub struct NewQuestion {
     pub bank_id: i32,
     /// 题目类型字符串。
-    pub qtype: String,
+    pub qtype: QuestionType,
     /// 题干文本。
     pub stem: String,
     /// 分值，单位百分之一分。
@@ -123,7 +123,7 @@ pub struct NewQuestion {
     /// 解析文本。
     pub analysis: Option<String>,
     /// 难度字符串。
-    pub difficulty: String,
+    pub difficulty: Difficulty,
     /// 选项列表。
     pub options: Vec<NewOption>,
 }
@@ -143,12 +143,6 @@ pub struct NewOption {
 fn validate_question(new: &NewQuestion) -> AppResult<()> {
     if new.stem.trim().is_empty() {
         return Err(AppError::BadRequest("题干不能为空".into()));
-    }
-    if !["radio", "multiple", "judge", "essay"].contains(&new.qtype.as_str()) {
-        return Err(AppError::BadRequest(format!("非法题型: {}", new.qtype)));
-    }
-    if !["easy", "medium", "hard"].contains(&new.difficulty.as_str()) {
-        return Err(AppError::BadRequest(format!("非法难度: {}", new.difficulty)));
     }
     if new.score_x100 <= 0 {
         return Err(AppError::BadRequest("分值必须大于 0".into()));
@@ -172,7 +166,7 @@ pub async fn create(db: &DatabaseConnection, new: NewQuestion) -> AppResult<Ques
         score_x100: Set(new.score_x100),
         analysis: Set(new.analysis),
         difficulty: Set(new.difficulty),
-        status: Set(1),
+        status: Set(RecordStatus::Enabled),
         created_at: Set(now_rfc3339()),
         ..Default::default()
     };

@@ -3,17 +3,21 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::enums::EventType;
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "exam_event")]
 pub struct Model {
-    #[sea_orm(primary_key)]
     /// 自增主键。
+    #[sea_orm(primary_key)]
     pub id: i32,
-    /// 答卷自增 ID。
+    /// 所属答卷自增 ID。
     pub sheet_id: i32,
-    /// enter / switch_screen / exit_fullscreen / submit / resume
-    pub event_type: String,
+    /// 事件类型。
+    pub event_type: EventType,
+    /// 发生时间，RFC3339 字符串。
     pub occurred_at: String,
+    /// 事件补充说明，开放文本。
     pub detail: Option<String>,
 }
 

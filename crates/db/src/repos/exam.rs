@@ -1,6 +1,7 @@
 //! 考试场次与名单仓储。
 
-use potato_core::{AppError, AppResult, rules::ExamStatus};
+use potato_core::{AppError, AppResult};
+use potato_entity::enums::{ExamStatus, MultiScoreStrategy, RecordStatus};
 use potato_entity::{exam, exam_candidate};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
@@ -85,7 +86,7 @@ pub struct NewExam {
     /// 本场统一口令 argon2 哈希。
     pub unified_password_hash: String,
     /// 多选判分策略字符串。
-    pub multi_score_strategy: Option<String>,
+    pub multi_score_strategy: Option<MultiScoreStrategy>,
 }
 
 pub async fn create(db: &DatabaseConnection, new: NewExam) -> AppResult<exam::Model> {
@@ -114,7 +115,7 @@ pub async fn create(db: &DatabaseConnection, new: NewExam) -> AppResult<exam::Mo
         unified_password_hash: Set(new.unified_password_hash),
         multi_score_strategy: Set(new.multi_score_strategy),
         paper_template: Set(None),
-        status: Set(ExamStatus::Draft as i32),
+        status: Set(ExamStatus::Draft),
         created_at: Set(now.clone()),
         updated_at: Set(now),
         ..Default::default()
@@ -143,7 +144,7 @@ pub struct ExamPatch {
     /// 本场统一口令 argon2 哈希。
     pub unified_password_hash: Option<String>,
     /// 多选判分策略字符串。
-    pub multi_score_strategy: Option<Option<String>>,
+    pub multi_score_strategy: Option<Option<MultiScoreStrategy>>,
 }
 
 pub async fn update(
@@ -154,7 +155,7 @@ pub async fn update(
     let model = find_by_id(db, id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("考试 {id} 不存在")))?;
-    let started = model.status >= ExamStatus::Ongoing as i32;
+    let started = model.status >= ExamStatus::Ongoing;
     if started {
         if let Some(pid) = patch.paper_id {
             if pid != model.paper_id {
@@ -207,7 +208,7 @@ pub async fn delete(db: &DatabaseConnection, id: i32) -> AppResult<()> {
     let model = find_by_id(db, id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("考试 {id} 不存在")))?;
-    if model.status != ExamStatus::Draft as i32 {
+    if model.status != ExamStatus::Draft {
         return Err(AppError::Conflict("仅草稿考试可删除".into()));
     }
     let txn = db.begin().await.map_err(map_err)?;
@@ -234,7 +235,7 @@ pub async fn publish(
     let model = find_by_id(db, id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("考试 {id} 不存在")))?;
-    if model.status != ExamStatus::Draft as i32 {
+    if model.status != ExamStatus::Draft {
         return Err(AppError::Conflict("仅草稿考试可发布".into()));
     }
     let n = count_candidates(db, id).await?;
@@ -244,9 +245,9 @@ pub async fn publish(
     let mut active: exam::ActiveModel = model.into();
     active.paper_template = Set(Some(template_json.to_owned()));
     active.status = Set(if ongoing {
-        ExamStatus::Ongoing as i32
+        ExamStatus::Ongoing
     } else {
-        ExamStatus::Published as i32
+        ExamStatus::Published
     });
     active.updated_at = Set(now_rfc3339());
     active.update(db).await.map_err(map_err)
@@ -257,14 +258,14 @@ pub async fn close(db: &DatabaseConnection, id: i32, pending_grading: bool) -> A
     let model = find_by_id(db, id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("考试 {id} 不存在")))?;
-    if model.status == ExamStatus::Draft as i32 {
+    if model.status == ExamStatus::Draft {
         return Err(AppError::Conflict("草稿考试不能结束".into()));
     }
     let mut active: exam::ActiveModel = model.into();
     active.status = Set(if pending_grading {
-        ExamStatus::PendingGrading as i32
+        ExamStatus::PendingGrading
     } else {
-        ExamStatus::Ended as i32
+        ExamStatus::Ended
     });
     active.updated_at = Set(now_rfc3339());
     active.update(db).await.map_err(map_err)
@@ -276,7 +277,7 @@ pub async fn advance_if_published(db: &DatabaseConnection, id: i32) -> AppResult
         .filter(exam::Column::Id.eq(id))
         .filter(exam::Column::Status.eq(ExamStatus::Published as i32))
         .set(exam::ActiveModel {
-            status: Set(ExamStatus::Ongoing as i32),
+            status: Set(ExamStatus::Ongoing),
             updated_at: Set(now_rfc3339()),
             ..Default::default()
         })
@@ -286,7 +287,7 @@ pub async fn advance_if_published(db: &DatabaseConnection, id: i32) -> AppResult
     Ok(())
 }
 
-pub async fn set_status(db: &DatabaseConnection, id: i32, status: i32) -> AppResult<()> {
+pub async fn set_status(db: &DatabaseConnection, id: i32, status: ExamStatus) -> AppResult<()> {
     let _ = exam::Entity::update_many()
         .filter(exam::Column::Id.eq(id))
         .set(exam::ActiveModel {
@@ -388,7 +389,7 @@ pub async fn import_candidates(
             }),
             account: Set(account.to_owned()),
             dept: Set(row.dept.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)),
-            status: Set(1),
+            status: Set(RecordStatus::Enabled),
             attempt_limit: Set(1),
             attempts_used: Set(0),
             ..Default::default()
@@ -419,7 +420,7 @@ pub async fn add_candidate(
         name: Set(name.trim().to_owned()),
         account: Set(account.to_owned()),
         dept: Set(dept.map(str::to_owned)),
-        status: Set(1),
+        status: Set(RecordStatus::Enabled),
         attempt_limit: Set(1),
         attempts_used: Set(0),
         ..Default::default()
@@ -486,7 +487,7 @@ pub async fn copy_candidates(
             name: Set(c.name),
             account: Set(c.account),
             dept: Set(c.dept),
-            status: Set(1),
+            status: Set(RecordStatus::Enabled),
             attempt_limit: Set(1),
             attempts_used: Set(0),
             ..Default::default()

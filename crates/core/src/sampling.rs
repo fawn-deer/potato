@@ -375,8 +375,8 @@ pub struct FrozenPaper {
 /// 卷面统计结果。
 #[derive(Debug, Default)]
 pub struct PaperStat {
-    /// 各题型的题量，键为题型字符串取值。
-    pub counts: HashMap<String, i64>,
+    /// 各题型的题量，键为题型枚举。
+    pub counts: HashMap<QuestionType, i64>,
     /// 卷面总分，单位百分之一分。
     pub total_score_x100: i64,
     /// 卷面总题量。
@@ -645,7 +645,7 @@ pub fn paper_stat(paper: &FrozenPaper) -> PaperStat {
     for part in &paper.parts {
         let count = part_count(part);
         stat.counts
-            .entry(part_qtype(part).as_str().to_string())
+            .entry(part_qtype(part))
             .and_modify(|c| *c += count)
             .or_insert(count);
         stat.total_count += count;
@@ -822,8 +822,8 @@ mod tests {
         let stat = paper_stat(&p);
         assert_eq!(stat.total_count, 5);
         assert_eq!(stat.total_score_x100, 7000);
-        assert_eq!(stat.counts.get("radio"), Some(&4));
-        assert_eq!(stat.counts.get("essay"), Some(&1));
+        assert_eq!(stat.counts.get(&QuestionType::Radio), Some(&4));
+        assert_eq!(stat.counts.get(&QuestionType::Essay), Some(&1));
     }
 
     #[test]
