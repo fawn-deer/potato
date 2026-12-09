@@ -31,39 +31,6 @@
         "dsn": "sqlite://exam.db"
       }
     },
-    "exam": {
-      "description": "考试默认配置。",
-      "type": "object",
-      "properties": {
-        "allow_query_default": {
-          "description": "新建考试默认是否允许考生查询成绩。",
-          "type": "boolean",
-          "default": true
-        },
-        "multi_score_strategy_default": {
-          "description": "多选题默认判分策略：全对得满分；no_partial 少选不得分，partial 少选得半分。",
-          "type": "string",
-          "default": "no_partial",
-          "enum": [
-            "no_partial",
-            "partial"
-          ]
-        },
-        "switch_warn_threshold": {
-          "description": "触发切屏提醒的次数阈值。",
-          "type": "integer",
-          "format": "int64",
-          "default": 3,
-          "minimum": 1
-        }
-      },
-      "additionalProperties": false,
-      "default": {
-        "allow_query_default": true,
-        "multi_score_strategy_default": "no_partial",
-        "switch_warn_threshold": 3
-      }
-    },
     "log": {
       "description": "日志配置。",
       "type": "object",
@@ -88,7 +55,7 @@
       "type": "object",
       "properties": {
         "mode": {
-          "description": "standalone 为单进程 SQLite 部署；cluster 为多副本，必须 PostgreSQL/MySQL 且配置 Redis。",
+          "description": "standalone 为单实例部署，可使用 SQLite / PostgreSQL / MySQL（SQLite 时使用内存 Store）；\ncluster 为多副本部署，必须 PostgreSQL / MySQL 且必须配置 Redis。",
           "type": "string",
           "default": "standalone",
           "enum": [

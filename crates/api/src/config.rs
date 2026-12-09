@@ -3,7 +3,6 @@
 use figment::providers::{Format, Toml};
 
 use figment::Figment;
-use potato_core::sampling::MultiScoreStrategy;
 use potato_db::RunMode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,15 +14,6 @@ use serde::{Deserialize, Serialize};
 enum RunModeSchema {
     Standalone,
     Cluster,
-}
-
-/// 多选题判分策略的 schema 镜像，仅用于生成 schema；枚举取值与 `MultiScoreStrategy` 一致。
-#[allow(dead_code)]
-#[derive(JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum MultiScoreStrategySchema {
-    NoPartial,
-    Partial,
 }
 
 /// HTTP 服务与对外地址。
@@ -85,7 +75,8 @@ fn default_log_format() -> LogFormat {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ModeConfig {
-    /// standalone 为单进程 SQLite 部署；cluster 为多副本，必须 PostgreSQL/MySQL 且配置 Redis。
+    /// standalone 为单实例部署，可使用 SQLite / PostgreSQL / MySQL（SQLite 时使用内存 Store）；
+    /// cluster 为多副本部署，必须 PostgreSQL / MySQL 且必须配置 Redis。
     #[serde(default = "default_mode")]
     #[schemars(with = "RunModeSchema")]
     pub mode: RunMode,
@@ -168,45 +159,6 @@ fn default_admin_ttl() -> u64 {
     8
 }
 
-/// 考试相关默认值。
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
-pub struct ExamConfig {
-    /// 新建考试默认是否允许考生查询成绩。
-    #[serde(default = "default_allow_query")]
-    pub allow_query_default: bool,
-    /// 多选题默认判分策略：全对得满分；no_partial 少选不得分，partial 少选得半分。
-    #[serde(default = "default_multi_strategy")]
-    #[schemars(with = "MultiScoreStrategySchema")]
-    pub multi_score_strategy_default: MultiScoreStrategy,
-    /// 触发切屏提醒的次数阈值。
-    #[serde(default = "default_switch_threshold")]
-    #[schemars(range(min = 1))]
-    pub switch_warn_threshold: i64,
-}
-
-impl Default for ExamConfig {
-    fn default() -> Self {
-        Self {
-            allow_query_default: default_allow_query(),
-            multi_score_strategy_default: default_multi_strategy(),
-            switch_warn_threshold: default_switch_threshold(),
-        }
-    }
-}
-
-fn default_allow_query() -> bool {
-    true
-}
-
-fn default_multi_strategy() -> MultiScoreStrategy {
-    MultiScoreStrategy::NoPartial
-}
-
-fn default_switch_threshold() -> i64 {
-    3
-}
-
 /// 完整应用配置。
 #[derive(Debug, Clone, Serialize, Deserialize, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -226,9 +178,6 @@ pub struct AppConfig {
     /// 安全配置。
     #[serde(default)]
     pub security: SecurityConfig,
-    /// 考试默认配置。
-    #[serde(default)]
-    pub exam: ExamConfig,
     /// 日志配置。
     #[serde(default)]
     pub log: LogConfig,

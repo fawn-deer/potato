@@ -1,27 +1,61 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../shared/api';
-import type { SettingsDTO, AdminDTO, AuditLogDTO } from '../shared/types';
+import type { AdminDTO, AuditLogDTO, MultiScoreStrategy, SettingsDTO } from '../shared/types';
 import { Field, Modal, Pill, toast } from '../shared/ui';
 
+/** 后端未返回字段时使用的默认设置。 */
+const DEFAULT_SETTINGS: SettingsDTO = {
+  system_name: '培训考试系统',
+  default_pass_score_x100: 6000,
+  multi_score_strategy: 'no_partial',
+  allow_query: true,
+  switch_warn_threshold: 3,
+};
+
 export function SettingsPage() {
-  const [settings, setSettings] = useState<SettingsDTO | null>(null);
+  const [editing, setEditing] = useState<SettingsDTO>(DEFAULT_SETTINGS);
+  const [passText, setPassText] = useState(String(DEFAULT_SETTINGS.default_pass_score_x100 / 100));
   const [admins, setAdmins] = useState<AdminDTO[]>([]);
   const [logs, setLogs] = useState<AuditLogDTO[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const [resetAdmin, setResetAdmin] = useState<AdminDTO | null>(null);
   const [tempPwd, setTempPwd] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [saving, setSaving] = useState(false);
   const refresh = () => setReloadKey(k => k + 1);
   useEffect(() => {
-    adminApi.settings().run().then(setSettings).catch((e: any) => toast(e.message || '加载配置失败'));
+    adminApi.settings().run()
+      .then(s => {
+        const passX100 = Number(s.default_pass_score_x100 ?? DEFAULT_SETTINGS.default_pass_score_x100);
+        setEditing({
+          system_name: s.system_name || DEFAULT_SETTINGS.system_name,
+          default_pass_score_x100: passX100,
+          multi_score_strategy: s.multi_score_strategy || DEFAULT_SETTINGS.multi_score_strategy,
+          allow_query: s.allow_query ?? DEFAULT_SETTINGS.allow_query,
+          switch_warn_threshold: Number(s.switch_warn_threshold ?? DEFAULT_SETTINGS.switch_warn_threshold),
+        });
+        setPassText(String(passX100 / 100));
+      })
+      .catch((e: any) => toast(e.message || '加载配置失败'));
     adminApi.admins().run().then(setAdmins).catch(() => {});
     adminApi.auditLogs().run().then(d => setLogs(Array.isArray(d) ? d : [])).catch(() => {});
   }, [reloadKey]);
 
-  const sysName = settings?.sys_name ?? settings?.sysName ?? '';
-  const pass = settings?.pass_score_x100 ?? settings?.passScore ?? 6000;
-  const multi = settings?.multi_score_strategy ?? settings?.multiScore ?? 'no_partial';
-  const allowQuery = settings?.allow_query ?? settings?.allowQuery ?? true;
+  const patch = (p: Partial<SettingsDTO>) => setEditing(cur => ({ ...cur, ...p }));
+
+  const save = () => {
+    setSaving(true);
+    adminApi.updateSettings({
+      system_name: editing.system_name.trim() || DEFAULT_SETTINGS.system_name,
+      default_pass_score_x100: Math.round(Number(passText || 0) * 100),
+      multi_score_strategy: editing.multi_score_strategy,
+      allow_query: editing.allow_query,
+      switch_warn_threshold: Math.max(1, Math.round(Number(editing.switch_warn_threshold))),
+    }).run()
+      .then(() => { toast('配置已保存'); refresh(); })
+      .catch((e: any) => toast(e.message || '保存失败'))
+      .finally(() => setSaving(false));
+  };
 
   return <>
     <div className="page-head"><div><h1>系统设置</h1><p>基础配置、管理员账号与操作日志</p></div></div>
@@ -29,29 +63,34 @@ export function SettingsPage() {
       <div className="panel-head"><b>基础配置</b></div>
       <div className="panel-body">
         <div className="form-grid">
-          <Field label="系统名称"><input id="setName" defaultValue={sysName} key={'n' + reloadKey} /></Field>
-          <Field label="默认及格线（分）"><input id="setPass" type="number" min={0} defaultValue={pass / 100} key={'p' + reloadKey} /></Field>
-          <Field label="多选判分策略"><select id="setMulti" defaultValue={multi} key={'m' + reloadKey}>
-            <option value="no_partial">少选不得分</option><option value="partial">少选得半分</option>
-          </select></Field>
-          <Field label="是否允许考生查分"><select id="setQuery" defaultValue={allowQuery ? '1' : '0'} key={'q' + reloadKey}>
-            <option value="1">允许（仅总分，不展示答案）</option><option value="0">不允许</option>
-          </select></Field>
-          <Field label="数据库"><input value="SQLite · data/exam.db" disabled /></Field>
-          <Field label="运行模式"><input value="standalone" disabled /></Field>
+          <Field label="系统名称">
+            <input id="setName" value={editing.system_name} onChange={e => patch({ system_name: e.target.value })} />
+          </Field>
+          <Field label="默认及格线（分）">
+            <input id="setPass" type="number" min={0} step={1} value={passText}
+              onChange={e => setPassText(e.target.value)} />
+          </Field>
+          <Field label="多选判分策略">
+            <select id="setMulti" value={editing.multi_score_strategy}
+              onChange={e => patch({ multi_score_strategy: e.target.value as MultiScoreStrategy })}>
+              <option value="no_partial">少选不得分</option><option value="partial">少选得半分</option>
+            </select>
+          </Field>
+          <Field label="是否允许考生查分">
+            <select id="setQuery" value={editing.allow_query ? '1' : '0'}
+              onChange={e => patch({ allow_query: e.target.value === '1' })}>
+              <option value="1">允许（仅总分，不展示答案）</option><option value="0">不允许</option>
+            </select>
+          </Field>
+          <Field label="切屏提醒阈值（次）">
+            <input id="setWarn" type="number" min={1} step={1} value={editing.switch_warn_threshold}
+              onChange={e => patch({ switch_warn_threshold: Number(e.target.value || 1) })} />
+          </Field>
         </div>
-        <div style={{ marginTop: 16 }}><button className="btn" id="setSave" onClick={() => {
-          const getName = (document.getElementById('setName') as HTMLInputElement)?.value;
-          const getPass = (document.getElementById('setPass') as HTMLInputElement)?.value;
-          const getMulti = (document.getElementById('setMulti') as HTMLSelectElement)?.value;
-          const getQuery = (document.getElementById('setQuery') as HTMLSelectElement)?.value;
-          adminApi.updateSettings({
-            sys_name: getName?.trim() || '培训考试系统',
-            pass_score_x100: Math.round(Number(getPass || 60) * 100),
-            multi_score_strategy: getMulti || 'no_partial',
-            allow_query: getQuery === '1',
-          }).run().then(() => { toast('配置已保存'); refresh(); }).catch((e: any) => toast(e.message || '保存失败'));
-        }}>保存配置</button></div>
+        <div className="hint" style={{ marginTop: 12 }}>数据库与运行模式由配置文件决定。</div>
+        <div style={{ marginTop: 16 }}><button className="btn" id="setSave" disabled={saving} onClick={save}>
+          {saving ? '保存中…' : '保存配置'}
+        </button></div>
       </div>
     </div>
     <div className="panel">

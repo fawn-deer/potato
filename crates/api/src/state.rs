@@ -131,20 +131,20 @@ impl AppState {
 
     /// 当前考试的多选判分策略字符串。
     pub async fn multi_strategy(&self, exam_model: &exam::Model) -> potato_entity::enums::MultiScoreStrategy {
-        exam_model
-            .multi_score_strategy
-            .unwrap_or(match self.config.exam.multi_score_strategy_default {
-            potato_core::sampling::MultiScoreStrategy::Partial => potato_entity::enums::MultiScoreStrategy::Partial,
-            _ => potato_entity::enums::MultiScoreStrategy::NoPartial,
-        })
+        match exam_model.multi_score_strategy {
+            Some(s) => s,
+            None => match repos::setting::get_multi_score_strategy(&self.db).await {
+                Ok(s) if s == "partial" => potato_entity::enums::MultiScoreStrategy::Partial,
+                _ => potato_entity::enums::MultiScoreStrategy::NoPartial,
+            },
+        }
     }
 
     /// 当前考试是否允许考生查分。
     pub async fn allow_query(&self) -> bool {
-        match repos::setting::get(&self.db, "allow_query").await {
-            Ok(Some(v)) => v == "true" || v == "1",
-            _ => self.config.exam.allow_query_default,
-        }
+        repos::setting::get_allow_query(&self.db)
+            .await
+            .unwrap_or(repos::setting::DEFAULT_ALLOW_QUERY)
     }
 
     /// 判分任务入口：标记去重后入队。

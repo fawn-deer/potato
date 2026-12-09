@@ -18,6 +18,7 @@ async fn main() -> anyhow::Result<()> {
 
     match command.as_str() {
         "check-config" => {
+            // 仅 cluster 校验数据库类型与 Redis；standalone 不限制数据库类型。
             let mode = config.mode.mode;
             let redis = !config.redis.url.trim().is_empty();
             if mode == RunMode::Cluster {
@@ -41,7 +42,6 @@ async fn main() -> anyhow::Result<()> {
             )
             .await?;
             let store = Arc::new(MemoryStore::new());
-            let strategy = config.exam.multi_score_strategy_default.as_str().to_owned();
             match command.as_str() {
                 "settle-expired" => {
                     let sheets = potato_db::repos::sheet::list_in_progress(&db.conn).await?;
@@ -54,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
                     println!("超时结算 {count} 份答卷");
                 }
                 _ => {
+                    let strategy = potato_db::repos::setting::get_multi_score_strategy(&db.conn).await?;
                     let sheets = potato_db::repos::sheet::list_submitted(&db.conn).await?;
                     let len = sheets.len();
                     for sheet in &sheets {

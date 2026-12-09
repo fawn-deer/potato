@@ -516,22 +516,16 @@ pub async fn get_settings(
     State(state): State<AppState>,
     _admin: Admin,
 ) -> ApiResult<SettingsDto> {
-    let system_name = repos::setting::get_or(&state.db, "system_name", "培训考试系统").await?;
-    let pass = repos::setting::get_or(&state.db, "default_pass_score_x100", "6000")
-        .await?
-        .parse::<i64>()
-        .unwrap_or(6000);
-    let strategy = repos::setting::get_or(&state.db, "multi_score_strategy", "no_partial").await?;
-    let allow = repos::setting::get_or(&state.db, "allow_query", "true").await?;
-    let threshold = repos::setting::get_or(&state.db, "switch_warn_threshold", "3")
-        .await?
-        .parse::<i64>()
-        .unwrap_or(3);
+    let system_name = repos::setting::get_system_name(&state.db).await?;
+    let pass = repos::setting::get_default_pass_score_x100(&state.db).await?;
+    let strategy = repos::setting::get_multi_score_strategy(&state.db).await?;
+    let allow = repos::setting::get_allow_query(&state.db).await?;
+    let threshold = repos::setting::get_switch_warn_threshold(&state.db).await?;
     into_json(SettingsDto {
         system_name,
         default_pass_score_x100: pass,
         multi_score_strategy: strategy.into(),
-        allow_query: allow == "true" || allow == "1",
+        allow_query: allow,
         switch_warn_threshold: threshold,
     })
 }

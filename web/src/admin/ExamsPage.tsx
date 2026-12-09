@@ -30,7 +30,7 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
     ]).then(([d, s, ps, st]) => {
       setData(d); setStats(s);
       if (ps) setPapers(ps.items);
-      if (st) setSettings({ multi: st.multi_score_strategy ?? st.multiScore ?? 'no_partial', allowQuery: st.allow_query ?? st.allowQuery ?? true, pass: (st.pass_score_x100 ?? st.passScore ?? 6000) / 100 });
+      if (st) setSettings({ multi: st.multi_score_strategy ?? 'no_partial', allowQuery: st.allow_query ?? true, pass: (st.default_pass_score_x100 ?? 6000) / 100 });
     }).catch((e: any) => toast(e.message || '加载考试列表失败')).finally(() => setLoading(false));
   };
   useEffect(() => { reload(); }, [page, size, kw]);

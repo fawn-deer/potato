@@ -12,23 +12,28 @@
 | `docs/考试系统需求文档.md` | 需求与实现文档（FR 编号、数据模型、风险） |
 | `docs/考试系统自研Spec-Rust.md` | Rust 实现规格（DDL / API / 流程 / 验收） |
 | `docs/考试系统原型.html` | 单文件可交互原型（后台 + 考生端 H5） |
-| `docs/config.schema.json` | 配置文件 JSON Schema（结构校验、字段含义与默认值） |
-| `deploy/config.example.toml` | 带注释的配置文件样本 |
+| `deploy/config.schema.json` | 配置文件 JSON Schema（结构校验、字段含义与默认值），由构建自动生成 |
 
 ## 运行配置
 
 ```bash
-# 复制样本并按需修改
-cp deploy/config.example.toml config.toml
-# 启动（可传入配置路径；不传则用内置默认值）
+# 不传配置时使用内置默认值（standalone + SQLite，库文件为当前目录 exam.db）
+./target/debug/server
+# 也可传入自定义 TOML 配置路径
 ./target/debug/server config.toml
 ```
 
 配置优先级：内置默认值 < TOML 文件（启动时的第一个命令行参数）。不再从环境变量读取配置。
 
-日志默认以文本行输出到 stdout；设置 `[log] format = "json"` 可切换为单行 JSON。日志级别由 `RUST_LOG` 控制（sqlx 固定为 debug），未设置时总级别为 `info`。
+`deploy/` 下的 `config*.toml` 为本地环境配置，不纳入版本库。
+
+日志默认以文本行输出到 stdout；设置 `[log] format = "json"` 可切换为单行 JSON。日志级别由 `RUST_LOG` 控制，未设置时为 `info`（其中 sqlx 为 `warn`）。
 
 首次部署默认没有管理员账号：打开页面会进入 `#/init` 初始化向导，设置账号与密码后直接进入后台；此后该路由自动跳转到后台首页。
+
+系统名称、默认及格线、多选判分策略、查分开关与切屏提醒阈值由后台「系统设置」页维护，存储在数据库中。
+
+改动配置结构后使用 `just build`，会先生成 `deploy/config.schema.json` 再构建；直接 `cargo build` 不会同步 schema。
 
 ## 目录结构
 

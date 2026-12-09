@@ -1,8 +1,7 @@
 //! 数据库连接与启动校验。
 //!
-//! - `standalone`：SQLite，内存 Store；文件锁由 api 启动入口持有。
-//! - `standalone + redis`：SQLite，Redis Store。
-//! - `cluster`：PostgreSQL / MySQL + Redis；SQLite 或未配 Redis 直接拒绝启动。
+//! - `standalone`：单实例部署，可使用 SQLite / PostgreSQL / MySQL；SQLite 时文件锁由 api 启动入口持有。
+//! - `cluster`：多副本部署，必须 PostgreSQL / MySQL 且必须 Redis；SQLite 或未配 Redis 直接拒绝启动。
 
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
 use serde::{Deserialize, Serialize};
@@ -11,9 +10,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunMode {
-    /// 单实例模式，使用 SQLite 与内存存储。
+    /// 单实例模式，可使用 SQLite / PostgreSQL / MySQL。
     Standalone,
-    /// 集群模式，使用 PostgreSQL / MySQL 与 Redis。
+    /// 集群模式，必须使用 PostgreSQL / MySQL 并配置 Redis。
     Cluster,
 }
 
@@ -48,7 +47,7 @@ impl DbConn {
     ///
     /// `redis_configured`：cluster 模式下是否配置了 Redis（由 api 层传入）。
     /// `create_if_missing`：SQLite 文件不存在时是否创建；其他数据库忽略。
-    /// 返回 `Err` 时调用方应直接退出进程，不降级。
+    /// standalone 不限制数据库类型；返回 `Err` 时调用方应直接退出进程，不降级。
     pub async fn connect_with_mode(
         mode: RunMode,
         dsn: &str,
@@ -57,7 +56,7 @@ impl DbConn {
     ) -> anyhow::Result<Self> {
         let is_sqlite = dsn.trim_start().to_lowercase().starts_with("sqlite:");
 
-        // 校验 1/2/3：cluster 必须 PG/MySQL 且配置 Redis
+        // 校验：cluster 必须 PG/MySQL 且配置 Redis；standalone 不限制数据库类型。
         if mode == RunMode::Cluster {
             if is_sqlite {
                 anyhow::bail!("cluster 模式禁止使用 SQLite，请切换 PostgreSQL / MySQL");

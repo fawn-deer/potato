@@ -415,21 +415,15 @@ export interface QuestionStatDTO {
 /** 系统设置。 */
 export interface SettingsDTO {
   /** 系统名称。 */
-  sys_name: string;
-  /** 系统名称。 */
-  sysName?: string;
-  /** 默认及格线，百分制整数乘以 100。 */
-  pass_score_x100: number;
-  /** 默认及格线，单位：分。 */
-  passScore?: number;
+  system_name: string;
+  /** 默认及格线，单位百分之一分。 */
+  default_pass_score_x100: number;
   /** 多选判分策略。 */
   multi_score_strategy: MultiScoreStrategy;
-  /** 多选判分策略。 */
-  multiScore?: string;
   /** 是否允许考生查分。 */
   allow_query: boolean;
-  /** 是否允许考生查分。 */
-  allowQuery?: boolean;
+  /** 切屏提醒阈值。 */
+  switch_warn_threshold: number;
 }
 
 /** 管理员账号。 */

@@ -255,7 +255,9 @@ pub async fn record_event(
     let event_type = body.event_type;
     if event_type == crate::dto::EventTypeDto::SwitchScreen {
         let count = repos::sheet::switch_count(&state.db, sheet.id).await?;
-        let threshold = state.config.exam.switch_warn_threshold;
+        let threshold = repos::setting::get_switch_warn_threshold(&state.db)
+            .await
+            .unwrap_or(repos::setting::DEFAULT_SWITCH_WARN_THRESHOLD);
         if threshold > 0 && count as i64 + 1 >= threshold {
             let warning = format!("切屏次数达到提醒阈值（{count}/{threshold}）");
             let merged = match detail {

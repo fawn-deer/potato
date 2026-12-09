@@ -54,10 +54,11 @@ RUN apk add --no-cache ca-certificates tzdata \
 WORKDIR /app
 COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/server ./server
 COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/job ./job
-COPY deploy/config.toml ./config.toml
+# 容器内生成运行配置：SQLite 落在挂载卷 /app/data 下。
+RUN printf '[database]\ndsn = "sqlite://data/exam.db"\ncreate_if_missing = true\n\n[log]\nformat = "text"\n' > /app/config.toml
 USER potato
 VOLUME ["/app/data"]
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD wget -q -O- http://127.0.0.1:8080/healthz >/dev/null || exit 1
-ENTRYPOINT ["./server"]
+ENTRYPOINT ["./server", "/app/config.toml"]

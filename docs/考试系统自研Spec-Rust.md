@@ -100,8 +100,7 @@ exam/
 
 | 模式 | 数据库 | 存储 | 说明 |
 | --- | --- | --- | --- |
-| `standalone`（默认） | SQLite | 内存 | 单进程，零外部依赖 |
-| `standalone + redis` | SQLite | Redis | 重启不掉线 |
+| `standalone`（默认） | SQLite / PostgreSQL / MySQL | 内存（配置 Redis 时用 Redis） | 单实例，数据库任选 |
 | `cluster` | PostgreSQL / MySQL | 仅 Redis | 多副本，SQLite 拒绝启动 |
 
 启动校验（任一不满足即退出，不提供降级）：
@@ -109,7 +108,7 @@ exam/
 1. `mode=cluster` 且驱动为 SQLite → 失败
 2. `mode=cluster` 且存储实现不是 Redis → 失败
 3. `mode=cluster` 且未配置 Redis 地址 → 失败
-4. `standalone` 对数据目录下 `exam.db.lock` 取排他锁，拿不到即退出
+4. `standalone` 使用文件型 SQLite 时，对数据目录下 `exam.db.lock` 取排他锁，拿不到即退出；PostgreSQL / MySQL 不取文件锁
 
 `cluster` 下迁移由独立 Job / InitContainer 执行；`standalone` 启动时自动迁移。
 - 文件型 SQLite：连接串指向的文件不存在时，按 `database.create_if_missing`（默认 `true`）自动创建文件及父目录；设为 `false` 时连接失败并退出，避免 DSN 拼写错误被静默建空库。内存库与 PG/MySQL 不受此开关影响。
@@ -307,7 +306,7 @@ CREATE TABLE audit_log (
   created_at TEXT NOT NULL
 );
 
--- 系统配置（键值）
+-- 系统配置（键值）：system_name / default_pass_score_x100 / multi_score_strategy / allow_query / switch_warn_threshold
 CREATE TABLE app_setting (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -852,7 +851,8 @@ X-Session-Id: {sid}
 
 **系统设置**
 
-- 基础配置：系统名称、默认及格线、多选判分策略、是否允许考生查分。
+- 基础配置：系统名称、默认及格线、多选判分策略、是否允许考生查分、切屏提醒阈值。
+- 基础配置存储于 `app_setting` 表，页面保存后立即生效；不写入 TOML 配置文件。
 - 管理员：新增、启用/停用、重置密码。
 - 操作日志：最近 50 条，关键操作自动写入。
 
@@ -903,7 +903,7 @@ listen = "0.0.0.0:8080"
 public_base_url = "https://exam.example.com"
 
 [mode]
-mode = "standalone"          # standalone | cluster
+mode = "standalone"          # standalone（可用 SQLite / PostgreSQL / MySQL）| cluster（必须 PG/MySQL + Redis）
 
 [database]
 dsn = "sqlite://exam.db"
@@ -915,16 +915,15 @@ url = ""                     # cluster 必填
 [security]
 session_admin_ttl_hours = 8
 
-[exam]
-allow_query_default = true
-multi_score_strategy_default = "no_partial"
-switch_warn_threshold = 3
-
 [log]
 format = "text"              # text | json，默认 text
 ```
 
 配置来源仅两层：内置默认值 < TOML 文件（启动时第一个命令行参数传入）。不再从环境变量读取配置。
+
+系统名称、默认及格线、多选判分策略、查分开关、切屏提醒阈值属于业务配置，存储在数据库 `app_setting` 表，由后台「系统设置」页维护，不写入 TOML。
+
+配置文件 JSON Schema 产物为 `deploy/config.schema.json`，由 `just build` 自动生成。
 
 ---
 
@@ -937,11 +936,12 @@ services:
     ports: ["8080:8080"]
     volumes:
       - "./data:/app/data"
-      - "./config.toml:/app/config.toml:ro"
+      - "./config.toml:/app/config.toml:ro"   # 可选；镜像内已生成默认配置
 ```
 
+- 镜像内默认配置使用 `sqlite://data/exam.db`，数据目录挂载到 `/app/data`。
 - 迁移：`standalone` 启动执行；`cluster` 由 Job 执行。
-- 备份：`standalone` 复制 `exam.db`（先 WAL checkpoint）；`cluster` 用 `pg_dump`。
+- 备份：SQLite 复制 `exam.db`（先 WAL checkpoint）；PostgreSQL / MySQL 用 `pg_dump` / `mysqldump`。
 - 健康检查：`/healthz`（存活）、`/readyz`（数据库 + 存储）。
 - 日志：stdout 文本（默认）或 JSON，由配置 `log.format` 决定。
 - 外网访问：反向代理 / 隧道均可；二维码链接基于配置文件中的 `server.public_base_url` 生成。
