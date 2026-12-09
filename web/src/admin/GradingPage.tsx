@@ -101,7 +101,7 @@ function GradeSheetModal({ exam, account, onClose, onSaved }: { exam: ExamDTO; a
     adminApi.sheet(exam.id, account).run().then(s => {
       setSheet(s);
       const init: Record<string, string> = {};
-      (s.items || []).filter(i => i.type === 'essay' || i.qtype === 'essay').forEach(i => { init[i.item_public_id] = i.score != null ? String(i.score) : ''; });
+      (s.items || []).filter(i => i.type === 'essay' || i.qtype === 'essay').forEach(i => { init[i.item_public_id] = i.subjective_score != null ? String(i.subjective_score) : ''; });
       setScores(init);
     }).catch((e: any) => setErr(e.message || '加载答卷失败'));
   }, [exam.id, account]);

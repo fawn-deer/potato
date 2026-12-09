@@ -2686,6 +2686,7 @@ dependencies = [
  "chrono",
  "potato-core",
  "potato-entity",
+ "potato-migration",
  "sea-orm",
  "sea-orm-migration",
  "serde",

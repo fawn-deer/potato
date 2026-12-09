@@ -8,6 +8,7 @@ import { BankPage } from './BankPage';
 import { PaperPage } from './PaperPage';
 import { SettingsPage } from './SettingsPage';
 
+/** 管理端一级导航页面。 */
 export type AdminPage = 'exam' | 'question' | 'paper' | 'settings';
 
 const NAV: Array<{ key: AdminPage; icon: string; label: string }> = [

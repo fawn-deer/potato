@@ -32,7 +32,7 @@ pub fn parse_rfc3339(s: &str) -> potato_core::AppResult<chrono::DateTime<chrono:
 
 /// 生成 26 位 ULID。
 pub fn new_ulid() -> String {
-    ulid::Ulid::new().to_string()
+    ulid::Ulid::generate().to_string()
 }
 
 /// 校验字符串是否为 26 位 ULID（考生端入口参数防伪造）。
@@ -74,9 +74,8 @@ pub fn clamp_page(page: u64, total: u64, page_size: u64) -> u64 {
 
 /// 校验连接可用性（供 healthz / readyz）。
 pub async fn check_connection(db: &DatabaseConnection) -> potato_core::AppResult<()> {
-    use sea_orm::{ConnectionTrait, Statement};
-    let backend = db.get_database_backend();
-    db.execute(Statement::from_string(backend, "SELECT 1".to_owned()))
+    use sea_orm::ConnectionTrait;
+    db.execute_unprepared("SELECT 1")
         .await
         .map_err(map_err)?;
     Ok(())

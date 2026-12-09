@@ -98,11 +98,10 @@ fn parse_optional_question_id(public_id: &str) -> Option<i32> {
     public_id.strip_prefix("q-").and_then(|s| s.parse().ok())
 }
 
-pub async fn find_sheet(
-    db: &DatabaseConnection,
-    exam_id: i32,
-    candidate_id: i32,
-) -> AppResult<Option<answer_sheet::Model>> {
+pub async fn find_sheet<C>(db: &C, exam_id: i32, candidate_id: i32) -> AppResult<Option<answer_sheet::Model>>
+where
+    C: sea_orm::ConnectionTrait,
+{
     answer_sheet::Entity::find()
         .filter(answer_sheet::Column::ExamId.eq(exam_id))
         .filter(answer_sheet::Column::CandidateId.eq(candidate_id))
@@ -297,7 +296,7 @@ pub async fn score_sheet(
                     || parse_optional_question_id(&f.public_id) == item.question_id
             });
             let Some(q) = q else { continue };
-            let is_subjective = q.qtype == "essay" || q.qtype == "subjective";
+            let is_subjective = q.qtype == potato_core::sampling::QuestionType::Essay;
             if is_subjective {
                 has_subjective = true;
                 continue;
@@ -357,7 +356,7 @@ pub async fn score_sheet(
         }
         Err(e) => {
             let mut active: answer_sheet::ActiveModel = sheet.into();
-            let attempts = active.score_attempts.clone().unwrap_or(0) + 1;
+            let attempts = active.score_attempts.as_option().copied().unwrap_or(0) + 1;
             active.score_attempts = Set(attempts);
             active.score_error = Set(Some(e.to_string()));
             if attempts >= 3 {
@@ -404,7 +403,7 @@ pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) ->
         .map_err(map_err)?
         .ok_or_else(|| AppError::NotFound("考生不存在".into()))?;
     let mut active: exam_candidate::ActiveModel = candidate.into();
-    active.attempts_used = Set(active.attempts_used.clone().unwrap_or(0) + 1);
+    active.attempts_used = Set(candidate.attempts_used + 1);
     active.update(&txn).await.map_err(map_err)?;
     txn.commit().await.map_err(map_err)?;
     Ok(())
@@ -659,14 +658,14 @@ async fn finalize_manual_grading(db: &DatabaseConnection, sheet_id: i32) -> AppR
     active.update(db).await.map_err(map_err)?;
 
     // 本场全部 graded → 考试 graded
+    let eid = exam.as_ref().map(|e| e.id).unwrap_or(-1);
     let remaining = answer_sheet::Entity::find()
-        .filter(answer_sheet::Column::ExamId.eq(exam.map(|e| e.id).unwrap_or(-1)))
+        .filter(answer_sheet::Column::ExamId.eq(eid))
         .filter(answer_sheet::Column::Status.ne(SHEET_GRADED))
         .count(db)
         .await
         .map_err(map_err)?;
     if remaining == 0 {
-        let eid = exam.map(|e| e.id).unwrap_or(-1);
         super::exam::set_status(db, eid, potato_core::rules::ExamStatus::Graded as i32).await?;
     }
     Ok(())

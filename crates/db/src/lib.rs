@@ -81,10 +81,8 @@ impl DbConn {
 
     /// 存活 / 就绪探针：执行一次 `SELECT 1`。
     pub async fn ping(&self) -> anyhow::Result<()> {
-        use sea_orm::{ConnectionTrait, Statement};
-        let backend = self.conn.get_database_backend();
-        let stmt = Statement::from_string(backend, "SELECT 1".to_owned());
-        self.conn.execute(stmt).await?;
+        use sea_orm::ConnectionTrait;
+        self.conn.execute_unprepared("SELECT 1").await?;
         Ok(())
     }
 }

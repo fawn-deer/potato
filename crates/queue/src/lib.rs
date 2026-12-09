@@ -1,22 +1,23 @@
-//! 进程内异步判分队列（Spec §10 阶段 C 兜底的输入源）。
-//!
-//! `enqueue` 使用 `try_send`：非阻塞、队列满则丢弃并计数（丢弃项由 ticker
-//! 的「判分兜底」阶段扫描 `submitted` 答卷补做）。队列项只保存内部答卷 id。
+//! 进程内判分队列。入队操作不等待，队列满时丢弃条目并计数。
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
-/// 默认容量，足够吸收一次阅卷高峰；超出即丢弃并由兜底阶段补判。
+/// 队列容量上限。
 pub const DEFAULT_QUEUE_CAPACITY: usize = 1024;
 
-/// 判分队列句柄。可 clone，跨任务共享发送端；接收端由 `drain()` / `spawn_worker()` 取走。
+/// 判分队列句柄。可克隆，所有克隆共享同一条目流与计数器。
 #[derive(Debug)]
 pub struct ScoreQueue {
+    /// 发送端，供 `enqueue` 使用。
     tx: mpsc::Sender<i64>,
+    /// 接收端占位，供 `drain` 或 `spawn_worker` 取走一次。
     rx: Arc<Mutex<Option<mpsc::Receiver<i64>>>>,
+    /// 因队列满或接收端关闭而丢弃的条目数。
     dropped: Arc<AtomicU64>,
+    /// 当前排队等待消费的条目数。
     in_queue: Arc<AtomicUsize>,
 }
 
@@ -37,13 +38,16 @@ impl Default for ScoreQueue {
     }
 }
 
-/// 从 `drain()` 取得的接收端封装；`recv()` 成功后会同步减少队列计数。
+/// 从队列取出的接收端。每成功接收一条，队列计数减一。
 pub struct ScoreReceiver {
+    /// 底层通道接收端。
     rx: mpsc::Receiver<i64>,
+    /// 排队计数的共享引用。
     in_queue: Arc<AtomicUsize>,
 }
 
 impl ScoreReceiver {
+    /// 等待并取出下一条答卷 id。
     pub async fn recv(&mut self) -> Option<i64> {
         let item = self.rx.recv().await;
         if item.is_some() {
@@ -52,13 +56,14 @@ impl ScoreReceiver {
         item
     }
 
-    /// 直接访问底层 receiver（例如 `try_recv`），调用方需自行维护计数。
+    /// 取得底层接收端，调用方自行维护计数。
     pub fn into_inner(self) -> mpsc::Receiver<i64> {
         self.rx
     }
 }
 
 impl ScoreQueue {
+    /// 构造指定容量的队列。容量小于 1 时按 1 处理。
     pub fn new(capacity: usize) -> Self {
         let (tx, rx) = mpsc::channel(capacity.max(1));
         Self {
@@ -69,7 +74,7 @@ impl ScoreQueue {
         }
     }
 
-    /// 入队：永不阻塞。满时（或接收端已关闭）丢弃并返回 `false`，同时累加丢弃计数。
+    /// 尝试入队，不阻塞。成功返回 `true`；队列满或接收端关闭时计数并返回 `false`。
     pub fn enqueue(&self, sheet_id: i64) -> bool {
         match self.tx.try_send(sheet_id) {
             Ok(()) => {
@@ -83,25 +88,27 @@ impl ScoreQueue {
         }
     }
 
-    /// 当前排队中的条目数（不含正在消费的）。
+    /// 返回当前排队条目数。
     pub fn len(&self) -> usize {
         self.in_queue.load(Ordering::SeqCst)
     }
 
+    /// 队列是否为空。
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// 队列容量。
     pub fn capacity(&self) -> usize {
         self.tx.capacity()
     }
 
-    /// 因队列满（或关闭）而丢弃的条目数。
+    /// 返回被丢弃的条目数。
     pub fn dropped_count(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    /// 取出接收端；只能取一次，之后所有 clone 的 `drain()` 都返回 `None`。
+    /// 取出接收端；只能取一次。
     pub async fn drain(&self) -> Option<ScoreReceiver> {
         self.rx.lock().await.take().map(|rx| ScoreReceiver {
             rx,
@@ -109,7 +116,7 @@ impl ScoreQueue {
         })
     }
 
-    /// 启动一个后台 worker 消费队列，逐条交给 `handler` 处理。
+    /// 启动后台 worker，逐条把答卷 id 交给处理函数。
     pub async fn spawn_worker<F, Fut>(&self, handler: F)
     where
         F: Fn(i64) -> Fut + Send + 'static,
@@ -148,7 +155,7 @@ mod tests {
         let mut rx = q.drain().await.unwrap();
         assert!(q.enqueue(10));
         assert!(q.enqueue(11));
-        assert!(!q.enqueue(12), "third enqueue must drop on full queue");
+        assert!(!q.enqueue(12));
         assert!(!q.enqueue(13));
         assert_eq!(q.len(), 2);
         assert_eq!(q.dropped_count(), 2);
@@ -161,7 +168,7 @@ mod tests {
         let q = ScoreQueue::new(1);
         let clone = q.clone();
         let _rx = clone.drain().await.unwrap();
-        assert!(q.drain().await.is_none(), "receiver can only be taken once");
+        assert!(q.drain().await.is_none());
         assert!(q.enqueue(1));
         assert!(!clone.enqueue(2));
         assert_eq!(q.dropped_count(), 1);

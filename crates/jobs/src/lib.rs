@@ -1,17 +1,5 @@
-//! 后台任务调度逻辑（Spec §10）。
-//!
-//! 本 crate 只负责「何时做、是否持有租约、失败如何中止」，不直接连接数据库。
-//! 具体写入（状态推进 / 超时结算 / 判分兜底）由 [`JobContext`] 的实现完成；
-//! 实现方必须对所有写操作使用条件更新（仅当状态仍为预期值才写），
-//! 使重复执行幂等：
-//!
-//! - A 状态推进：`UPDATE exam SET status=ongoing WHERE id=? AND status=published AND now>=earliest_enter_at`
-//! - B 超时结算：`UPDATE answer_sheet SET status=submitted, submit_type=timeout
-//!   WHERE id=? AND status=in_progress AND started_at+duration < now`
-//! - C 判分兜底：扫描 `status=submitted` 且未入队/未判分的答卷，判分；`score_failed` 不自动重试。
-//!
-//! 租约锁：每轮开始前 `set_nx`（TTL 60s），执行期间每 20s 续期（`renew_if_equal`），
-//! 任一续期失败（返回 false 或报错）立即中止本轮，不再执行后续阶段。
+//! 后台任务调度器。调度器决定何时执行、是否持有租约以及失败如何中止；
+//! 具体写入由 `JobContext` 的实现完成，写入时使用条件更新以保证重复执行无副作用。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -23,41 +11,47 @@ use potato_core::error::AppResult;
 use potato_store::job_lock_key;
 use tokio::task::JoinHandle;
 
-/// 默认每轮间隔 60s。
+/// 每轮调度的间隔。
 pub const DEFAULT_ROUND_INTERVAL: Duration = Duration::from_secs(60);
-/// 默认租约 TTL 60s，与 Spec §10 一致。
+/// 租约锁的有效期。
 pub const DEFAULT_LEASE_TTL: Duration = Duration::from_secs(60);
-/// 默认每 20s 续期一次。
+/// 租约续期间隔。
 pub const DEFAULT_RENEW_INTERVAL: Duration = Duration::from_secs(20);
-/// 默认整轮租约锁名称；键由 `potato_store::job_lock_key` 构造。
+/// 默认租约锁名称。
 pub const DEFAULT_LOCK_NAME: &str = "exam-ticker";
-/// Spec §7/§10 中的按阶段锁名（如需拆分阶段锁可直接使用）。
+/// 状态推进阶段使用的锁名称。
 pub const LOCK_NAME_ADVANCE: &str = "advance-exam";
+/// 超时结算阶段使用的锁名称。
 pub const LOCK_NAME_SETTLE: &str = "settle-expired";
 
-/// 调度器依赖的业务动作。实现方负责条件更新，本 trait 只声明语义。
+/// 调度器依赖的业务动作。实现方负责条件更新。
 #[async_trait]
 pub trait JobContext: Send + Sync + 'static {
-    /// 抢租约：`set_nx(key, token, ttl)`，返回是否抢到。
+    /// 抢占租约锁，返回是否抢到。
     async fn acquire_lock(&self, key: &str, token: &[u8], ttl: Duration) -> AppResult<bool>;
-    /// 续租：`renew_if_equal(key, token, ttl)`，值不等（锁被别人抢走）时返回 false。
+    /// 续期租约锁，锁被其它持有者占用时返回 `false`。
     async fn renew_lock(&self, key: &str, token: &[u8], ttl: Duration) -> AppResult<bool>;
-    /// 释放租约：`del_if_equal(key, token)`，幂等。
+    /// 释放租约锁；键不存在或持有者不匹配时不报错。
     async fn release_lock(&self, key: &str, token: &[u8]) -> AppResult<()>;
 
-    /// A：published 且已到进入时间 → ongoing。返回受影响行数。
+    /// 推进到进入时间的考试状态，返回受影响行数。
     async fn advance_published(&self) -> AppResult<u64>;
-    /// B：in_progress 且超时 → submitted(submit_type=timeout)。返回受影响行数。
+    /// 结算超时的答卷，返回受影响行数。
     async fn settle_expired(&self) -> AppResult<u64>;
-    /// C：submitted 的答卷判分兜底（跳过已入队/已判分的）。返回处理数量。
+    /// 处理待判分的答卷，返回处理数量。
     async fn score_pending(&self) -> AppResult<u64>;
 }
 
+/// 调度器配置。
 #[derive(Debug, Clone)]
 pub struct JobSchedulerConfig {
+    /// 两轮调度之间的等待时间。
     pub round_interval: Duration,
+    /// 租约锁的有效期。
     pub lease_ttl: Duration,
+    /// 两次续期之间的等待时间。
     pub renew_interval: Duration,
+    /// 租约锁名称，用于构造锁键。
     pub lock_name: String,
 }
 
@@ -72,16 +66,20 @@ impl Default for JobSchedulerConfig {
     }
 }
 
-/// 一轮执行的结果。
+/// 一轮调度的执行结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoundOutcome {
-    /// 是否拿到锁并进入执行阶段。
+    /// 本轮是否抢到锁并进入执行阶段。
     pub ran: bool,
-    /// 是否因锁续期失败而中止（可能已执行部分阶段）。
+    /// 本轮是否因租约续期失败而中止。
     pub aborted: bool,
+    /// 状态推进阶段受影响的行数。
     pub advance_count: u64,
+    /// 超时结算阶段受影响的行数。
     pub settle_count: u64,
+    /// 判分阶段处理的答卷数。
     pub score_count: u64,
+    /// 本轮开始执行的时刻；未抢到锁时为 `None`。
     pub started_at: Option<DateTime<Utc>>,
 }
 
@@ -98,8 +96,6 @@ fn new_token() -> Vec<u8> {
     format!("{now}:{}:{seq}", std::process::id()).into_bytes()
 }
 
-/// 租约守卫：后台心跳在 `renew_interval` 到期时续期；失败则置 `lost` 标志，
-/// 调度器在每个阶段前后检查该标志以立即中止本轮。
 struct Lease<C: JobContext> {
     ctx: Arc<C>,
     key: String,
@@ -155,26 +151,29 @@ impl<C: JobContext> Lease<C> {
     }
 }
 
-/// 60s ticker 调度器。
+/// 周期执行的任务调度器。
 pub struct JobScheduler<C: JobContext> {
     ctx: Arc<C>,
     config: JobSchedulerConfig,
 }
 
 impl<C: JobContext> JobScheduler<C> {
+    /// 使用默认配置构造调度器。
     pub fn new(ctx: Arc<C>) -> Self {
         Self::with_config(ctx, JobSchedulerConfig::default())
     }
 
+    /// 使用指定配置构造调度器。
     pub fn with_config(ctx: Arc<C>, config: JobSchedulerConfig) -> Self {
         Self { ctx, config }
     }
 
+    /// 返回当前配置。
     pub fn config(&self) -> &JobSchedulerConfig {
         &self.config
     }
 
-    /// 常驻循环：每轮结束后等待 `round_interval`，单轮错误只记录日志、不退出进程。
+    /// 常驻循环：执行一轮后等待配置的间隔；单轮错误只记录日志。
     pub async fn run_forever(&self) {
         loop {
             match self.run_once().await {
@@ -191,13 +190,12 @@ impl<C: JobContext> JobScheduler<C> {
         }
     }
 
-    /// 在后台 spawn 常驻循环，返回任务句柄（便于 api 层在 shutdown 时 abort）。
+    /// 在后台任务中启动常驻循环。
     pub fn spawn(self) -> JoinHandle<()> {
         tokio::spawn(async move { self.run_forever().await })
     }
 
-    /// 执行一轮：抢锁 → A → B → C → 释放锁。
-    /// 锁被占用时返回 `ran=false`；续期失败时在下一个阶段检查点中止。
+    /// 执行一轮：抢占租约锁，依次执行状态推进、超时结算、判分处理，最后释放锁。
     pub async fn run_once(&self) -> AppResult<RoundOutcome> {
         let key = job_lock_key(&self.config.lock_name);
         let token = new_token();
@@ -220,7 +218,6 @@ impl<C: JobContext> JobScheduler<C> {
             ..Default::default()
         };
 
-        // 每个阶段前后都检查租约；续期失败立即中止本轮，后续阶段不再执行。
         macro_rules! check_lease {
             () => {
                 if lease.lost() {
@@ -249,7 +246,6 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// 手写 mock context：记录调用顺序，可配置抢锁结果、续期结果与阶段耗时。
     #[derive(Default)]
     struct MockContext {
         events: Mutex<Vec<String>>,
@@ -314,7 +310,8 @@ mod tests {
     #[tokio::test]
     async fn three_rounds_call_phases_in_order() {
         let ctx = Arc::new(MockContext::default());
-        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
+        let scheduler =
+            JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
         for _ in 0..3 {
             let outcome = scheduler.run_once().await.unwrap();
             assert!(outcome.ran);
@@ -342,10 +339,10 @@ mod tests {
         );
         let outcome = scheduler.run_once().await.unwrap();
         assert!(outcome.ran);
-        assert!(outcome.aborted, "renew failure must abort the round");
+        assert!(outcome.aborted);
         assert_eq!(outcome.advance_count, 1);
-        assert_eq!(outcome.settle_count, 0, "settle must not run after lease lost");
-        assert_eq!(outcome.score_count, 0, "score must not run after lease lost");
+        assert_eq!(outcome.settle_count, 0);
+        assert_eq!(outcome.score_count, 0);
         let events = ctx.events();
         assert!(events.contains(&"renew_fail".to_owned()));
         assert!(events.contains(&"release".to_owned()));
@@ -357,7 +354,8 @@ mod tests {
     async fn lock_contention_skips_all_phases() {
         let ctx = Arc::new(MockContext::default());
         *ctx.acquire_ok.lock().unwrap() = Some(false);
-        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
+        let scheduler =
+            JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
         let outcome = scheduler.run_once().await.unwrap();
         assert!(!outcome.ran);
         assert!(!outcome.aborted);
@@ -370,10 +368,8 @@ mod tests {
             phase_delay: Duration::from_millis(40),
             ..Default::default()
         });
-        let scheduler = JobScheduler::with_config(
-            ctx.clone(),
-            config(Duration::from_millis(10)),
-        );
+        let scheduler =
+            JobScheduler::with_config(ctx.clone(), config(Duration::from_millis(10)));
         let outcome = scheduler.run_once().await.unwrap();
         assert!(outcome.ran);
         assert!(!outcome.aborted);

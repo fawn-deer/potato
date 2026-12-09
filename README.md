@@ -19,21 +19,23 @@
 potato/
 ├── crates/
 │   ├── api/           # axum 应用（server / job 入口、router、state、middleware、handler）
-│   ├── core/          # 纯业务逻辑：scoring / sampling / rules / error
+│   ├── core/          # 纯业务逻辑：scoring / sampling / rules / notice / error
 │   ├── entity/        # sea-orm 数据模型
 │   ├── db/            # 连接、仓储实现、方言分支
 │   ├── migration/     # sea-orm-migration
 │   ├── jobs/          # ticker、租约锁、两阶段结算
 │   ├── queue/         # 进程内异步判分队列
 │   ├── store/         # Store trait + memory / redis
-│   └── types/         # DTO + utoipa schema
+│   └── types/         # DTO + 响应信封
 ├── migrations/
 ├── web/
-│   ├── admin/         # 管理端（考试管理、题库、试卷、系统设置）
-│   ├── exam/          # 考生端 H5
-│   └── shared/
+│   ├── src/admin/     # 管理端（考试管理、题库、试卷、系统设置）
+│   ├── src/exam/      # 考生端 H5
+│   └── src/shared/    # API client、类型、会话、样式
 ├── deploy/
 └── docs/
 ```
 
 依赖方向：`api → core → db`；`jobs`、`queue` 复用 `core`；`core` 不引入 ORM，判分与抽题可脱离数据库单测。
+
+前端用 Vite + React + TypeScript，源码在 `web/src/`，构建产物 `web/dist/` 由后端 `rust-embed` 打包进二进制。

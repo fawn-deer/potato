@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 potato-core.workspace = true
 potato-entity.workspace = true
+potato-migration = { path = "../migration" }
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 async-trait.workspace = true

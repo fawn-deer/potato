@@ -11,7 +11,7 @@ export class ApiError extends Error {
   }
 }
 
-/** API 模式：mock（内置演示数据，可独立演示） / live（真实后端）。可用 VITE_API_MODE 或界面开关切换。 */
+/** 数据来源模式：mock 使用内置演示数据，live 调用真实后端。 */
 type ApiMode = 'mock' | 'live';
 const MODE_KEY = 'potato_api_mode';
 function readMode(): ApiMode {
@@ -28,10 +28,11 @@ export function setApiMode(mode: ApiMode): void {
   try { localStorage.setItem(MODE_KEY, mode); } catch { /* ignore */ }
 }
 
+/** 请求可选项。 */
 export interface RequestOptions {
-  /** 覆盖 sid；不传时按 base 自动取管理端/考生端 sid */
+  /** 显式指定会话标识；留空时按请求路径自动取管理端或考生端会话标识。 */
   sid?: string;
-  /** 不抛错，返回原始 envelope */
+  /** 返回原始响应信封而不在业务码非零时抛出错误。 */
   raw?: boolean;
 }
 
@@ -95,7 +96,7 @@ export function qs(params?: Record<string, string | number | boolean | undefined
 
 function wrap<T>(fn: () => Promise<T>): { run: () => Promise<T> } { return { run: fn }; }
 
-/** 管理端 API（所有路径按 Spec §6.1） */
+/** 管理端接口集合。 */
 export const adminApi = {
   login: (username: string, password: string) => wrap(() =>
     request<{ sid: string; username: string }>('POST', '/api/admin/auth/login', { username, password })),
@@ -180,7 +181,7 @@ export const adminApi = {
   auditLogs: () => wrap(() => request<import('./types').AuditLogDTO[]>('GET', '/api/admin/audit-logs')),
 };
 
-/** 考生端 API（所有路径按 Spec §6.2） */
+/** 考生端接口集合。 */
 export const examApi = {
   entry: (publicId: string) => wrap(() =>
     request<import('./types').ExamEntryDTO>('GET', `/api/exam/entry/${publicId}`, undefined, { scope: 'exam' })),
@@ -196,7 +197,7 @@ export const examApi = {
   result: () => wrap(() => request<import('./types').ExamResultDTO>('GET', '/api/exam/result', undefined, { scope: 'exam' })),
 };
 
-/** 带 BOM 的 CSV 下载（契约 §6.3） */
+/** 下载带 UTF-8 BOM 的 CSV 文件。 */
 export function downloadCsv(filename: string, lines: string[]): void {
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');

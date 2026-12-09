@@ -6,6 +6,7 @@ import { TYPE_LABEL } from '../shared/types';
 import { fmtClock, fmtDuration, fmtScore } from '../shared/format';
 import { toast } from '../shared/ui';
 
+/** 考生端当前所处步骤。 */
 type Step = 'entry' | 'login' | 'notice' | 'answering' | 'sheet' | 'submitting' | 'saved' | 'result' | 'noexam';
 
 export function ExamApp({ publicId }: { publicId?: string }) {

@@ -1,10 +1,9 @@
-//! `potato_core::AppError` 错误码映射测试（§2.1 / Spec §6.4）。
-//! controller 已提供 error.rs，当前即可运行。
+//! 领域错误的错误码与消息测试。
 
 use potato_core::AppError;
 
 #[test]
-fn app_error_codes_match_spec_6_4() {
+fn app_error_codes_are_stable() {
     assert_eq!(AppError::BadRequest("x".into()).code(), 40001);
     assert_eq!(AppError::Unauthorized.code(), 40101);
     assert_eq!(AppError::OtherDevice.code(), 40102);

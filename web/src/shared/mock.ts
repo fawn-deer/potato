@@ -1,5 +1,5 @@
-// 内置演示数据（与原型 localStorage 键 exam_demo_db_v3 兼容），后端未就绪时前端可独立演示。
-// 真实 API 路径完全按 Spec §6；mock 仅模拟响应数据与行为。
+// 演示数据服务：与原型 localStorage 键 exam_demo_db_v3 兼容，用于后端未连接时独立演示。
+// 请求路径与真实接口一致，返回数据由本地状态模拟。
 // @ts-nocheck
 import type { Page } from './types';
 import { setAdminSid, setCandSid } from './session';
@@ -28,37 +28,164 @@ function dt(dayOffset: number, h: number, m: number): Date {
 }
 function fmt(n: number): number { return Math.round((Number(n) || 0) * 10) / 10; }
 
-interface Opt { k: string; content: string; correct: boolean }
+/** 演示题目选项。 */
+interface Opt {
+  /** 选项标识。 */
+  k: string;
+  /** 选项正文。 */
+  content: string;
+  /** 是否为正确答案。 */
+  correct: boolean;
+}
+/** 演示题目。 */
 interface Q {
-  id: string; bankId: string; type: string; stem: string; score: number; difficulty: string;
-  analysis?: string; options: Opt[];
+  /** 题目标识。 */
+  id: string;
+  /** 所属题库标识。 */
+  bankId: string;
+  /** 题型。 */
+  type: string;
+  /** 题干。 */
+  stem: string;
+  /** 题目满分，单位：分。 */
+  score: number;
+  /** 难度。 */
+  difficulty: string;
+  /** 答案解析。 */
+  analysis?: string;
+  /** 选项列表。 */
+  options: Opt[];
 }
+/** 演示卷面条目。 */
 interface Part {
-  id: string; kind: string; sort: number; qid?: string; score?: number;
-  bankId?: string; type?: string; difficulty?: string; count?: number; perScore?: number;
-  question?: Q; pool?: Q[];
+  /** 条目标识。 */
+  id: string;
+  /** 条目类型：fixed/random/adhoc。 */
+  kind: string;
+  /** 条目顺序。 */
+  sort: number;
+  /** 固定题引用的题目标识。 */
+  qid?: string;
+  /** 固定题分值，单位：分。 */
+  score?: number;
+  /** 随机规则题库标识。 */
+  bankId?: string;
+  /** 随机规则题型。 */
+  type?: string;
+  /** 随机规则难度。 */
+  difficulty?: string;
+  /** 随机规则抽取数量。 */
+  count?: number;
+  /** 随机规则每题分值，单位：分。 */
+  perScore?: number;
+  /** 固定题或自建题快照。 */
+  question?: Q;
+  /** 随机规则候选池。 */
+  pool?: Q[];
 }
-interface Paper { id: string; name: string; parts: Part[]; shuffleQuestions?: boolean; shuffleOptions?: boolean }
-interface Candidate { id: string; name: string; account: string; dept: string }
+/** 演示试卷。 */
+interface Paper {
+  /** 试卷标识。 */
+  id: string;
+  /** 试卷名称。 */
+  name: string;
+  /** 卷面条目。 */
+  parts: Part[];
+  /** 题目是否乱序。 */
+  shuffleQuestions?: boolean;
+  /** 选项是否乱序。 */
+  shuffleOptions?: boolean;
+}
+/** 演示名单考生。 */
+interface Candidate {
+  /** 名单标识。 */
+  id: string;
+  /** 姓名。 */
+  name: string;
+  /** 账号。 */
+  account: string;
+  /** 部门。 */
+  dept: string;
+}
+/** 演示答卷。 */
 interface Sub {
-  account: string; name: string; answers: Record<string, string[] | string>;
-  objective: number; subjective: number | null; total: number | null; status: string;
-  submitAt: string; durationSec: number; submitType: string; essayScores: Record<string, number>;
-  switches?: number; scoreError?: string; publicId?: string;
+  /** 考生账号。 */
+  account: string;
+  /** 考生姓名。 */
+  name: string;
+  /** 逐题作答，键为题目标识。 */
+  answers: Record<string, string[] | string>;
+  /** 客观题得分，单位：分。 */
+  objective: number;
+  /** 主观题得分，单位：分。 */
+  subjective: number | null;
+  /** 总分，单位：分。 */
+  total: number | null;
+  /** 答卷状态。 */
+  status: string;
+  /** 交卷时间。 */
+  submitAt: string;
+  /** 答题用时，单位：秒。 */
+  durationSec: number;
+  /** 交卷方式。 */
+  submitType: string;
+  /** 主观题得分，键为题目标识。 */
+  essayScores: Record<string, number>;
+  /** 切屏次数。 */
+  switches?: number;
+  /** 判分异常原因。 */
+  scoreError?: string;
+  /** 答卷对外 ULID。 */
+  publicId?: string;
 }
+/** 演示考试。 */
 interface Exam {
-  id: string; ulid: string; name: string; session: string; paperId: string;
-  earliest: string; latest: string; duration: number; pass: number; password: string;
-  status: string; notice: string; candidates: Candidate[]; submissions: Record<string, Sub>;
+  /** 考试标识。 */
+  id: string;
+  /** 考试对外 ULID。 */
+  ulid: string;
+  /** 考试名称。 */
+  name: string;
+  /** 场次名称。 */
+  session: string;
+  /** 关联试卷标识。 */
+  paperId: string;
+  /** 最早进入时间。 */
+  earliest: string;
+  /** 最晚进入时间。 */
+  latest: string;
+  /** 时长，单位：分钟。 */
+  duration: number;
+  /** 及格线，单位：分。 */
+  pass: number;
+  /** 本场统一密码。 */
+  password: string;
+  /** 考试状态。 */
+  status: string;
+  /** 补充须知。 */
+  notice: string;
+  /** 本场名单。 */
+  candidates: Candidate[];
+  /** 答卷集合，键为考生账号。 */
+  submissions: Record<string, Sub>;
+  /** 冻结卷面快照。 */
   paperSnapshot?: Paper;
 }
+/** 演示数据库结构。 */
 interface DBShape {
+  /** 题库列表。 */
   banks: Array<{ id: string; name: string; desc: string }>;
+  /** 题目列表。 */
   questions: Q[];
+  /** 试卷列表。 */
   papers: Paper[];
+  /** 考试列表。 */
   exams: Exam[];
+  /** 系统设置。 */
   settings: { sysName: string; passScore: number; multiScore: string; allowQuery: boolean };
+  /** 管理员列表。 */
   admins: Array<{ id: string; username: string; status: number; createdAt: string }>;
+  /** 操作日志。 */
   logs: Array<{ at: string; operator: string; action: string; target: string }>;
 }
 
@@ -356,10 +483,32 @@ function paginate<T>(items: T[], page: number, size: number): Page<T> {
 }
 
 // ---------- 考生端 mock 状态 ----------
+/** 考生端单次考试运行时状态。 */
 interface ExamRuntime {
-  publicId: string; account: string; sid: string; attemptId: string;
-  exam: Exam; questions: Q[]; startedAt: number; answers: Record<string, string[] | string>;
-  marked: Record<string, boolean>; idx: number; switches: number; submitted: boolean;
+  /** 考试对外 ULID。 */
+  publicId: string;
+  /** 考生账号。 */
+  account: string;
+  /** 考生会话标识。 */
+  sid: string;
+  /** 答卷对外 ULID。 */
+  attemptId: string;
+  /** 考试数据引用。 */
+  exam: Exam;
+  /** 抽题后的卷面题目。 */
+  questions: Q[];
+  /** 开考时间戳，单位：毫秒。 */
+  startedAt: number;
+  /** 逐题作答，键为作答项对外 ULID。 */
+  answers: Record<string, string[] | string>;
+  /** 标记状态，键为作答项对外 ULID。 */
+  marked: Record<string, boolean>;
+  /** 当前题号，从 0 开始。 */
+  idx: number;
+  /** 切屏次数。 */
+  switches: number;
+  /** 是否已交卷。 */
+  submitted: boolean;
 }
 const runtimes = new Map<string, ExamRuntime>();
 

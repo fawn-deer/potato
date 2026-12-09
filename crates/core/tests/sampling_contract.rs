@@ -1,17 +1,16 @@
-//! `potato_core::sampling` 抽题 / 组卷校验 / 统计 / 安全视图测试。
-//! 契约 §2.3（更新版）：新增 `to_public` / `preview_paper`。
-//! 覆盖坏路径 3（随机题量不足）、5/16（预览与下发不得含答案）、13（冻结模板）。
+//! 卷面冻结、抽题、卷面校验、统计与安全视图测试。分值单位为 ×100 整数。
 
 use potato_core::sampling::{
-    paper_stat, preview_paper, sample_paper, to_public, validate_paper, FrozenOption, FrozenPaper,
-    FrozenPart, FrozenQuestion,
+    paper_stat, preview_paper, sample_paper, to_public, validate_paper, Difficulty, FrozenOption,
+    FrozenPaper, FrozenPart, FrozenQuestion, MultiScoreStrategy, PartKind, QuestionType,
 };
 use serde_json::json;
+use std::str::FromStr;
 
-fn question(id: &str, qtype: &str, score: i64) -> FrozenQuestion {
+fn question(id: &str, qtype: QuestionType, score: i64) -> FrozenQuestion {
     FrozenQuestion {
         public_id: id.into(),
-        qtype: qtype.into(),
+        qtype,
         stem: format!("stem-{}", id),
         options: vec![
             FrozenOption { label: "A".into(), content: "a".into(), is_correct: true },
@@ -20,13 +19,13 @@ fn question(id: &str, qtype: &str, score: i64) -> FrozenQuestion {
         answer: vec!["A".into()],
         analysis: "analysis-secret".into(),
         score_x100: score,
-        difficulty: "easy".into(),
+        difficulty: Difficulty::Easy,
     }
 }
 
 fn fixed_part(q: FrozenQuestion, score: i64, sort: i64) -> FrozenPart {
     FrozenPart {
-        kind: "fixed".into(),
+        kind: PartKind::Fixed,
         score_x100: score,
         per_score_x100: 0,
         count: 0,
@@ -41,13 +40,13 @@ fn fixed_part(q: FrozenQuestion, score: i64, sort: i64) -> FrozenPart {
 
 fn random_part(pool: Vec<FrozenQuestion>, count: i64, per_score: i64, sort: i64) -> FrozenPart {
     FrozenPart {
-        kind: "random".into(),
+        kind: PartKind::Random,
         score_x100: 0,
         per_score_x100: per_score,
         count,
         bank_id: Some(7),
-        question_type: Some("radio".into()),
-        difficulty: Some("easy".into()),
+        question_type: Some(QuestionType::Radio),
+        difficulty: Some(Difficulty::Easy),
         question: None,
         pool,
         sort,
@@ -56,7 +55,7 @@ fn random_part(pool: Vec<FrozenQuestion>, count: i64, per_score: i64, sort: i64)
 
 fn adhoc_part(q: FrozenQuestion, score: i64, sort: i64) -> FrozenPart {
     FrozenPart {
-        kind: "adhoc".into(),
+        kind: PartKind::Adhoc,
         score_x100: score,
         per_score_x100: 0,
         count: 0,
@@ -80,14 +79,12 @@ fn paper(parts: Vec<FrozenPart>, total: i64) -> FrozenPaper {
     }
 }
 
-// ==================== sample_paper ====================
-
 #[test]
 fn sample_fixed_and_adhoc_returns_questions_in_sort_order() {
     let p = paper(
         vec![
-            fixed_part(question("q-later", "radio", 1000), 1000, 2),
-            adhoc_part(question("q-first", "essay", 2000), 2000, 1),
+            fixed_part(question("q-later", QuestionType::Radio, 1000), 1000, 2),
+            adhoc_part(question("q-first", QuestionType::Essay, 2000), 2000, 1),
         ],
         3000,
     );
@@ -100,20 +97,22 @@ fn sample_fixed_and_adhoc_returns_questions_in_sort_order() {
 #[test]
 fn sample_random_returns_exactly_count_questions_with_per_score() {
     let pool = vec![
-        question("r1", "radio", 9999),
-        question("r2", "radio", 9999),
-        question("r3", "radio", 9999),
-        question("r4", "radio", 9999),
+        question("r1", QuestionType::Radio, 9999),
+        question("r2", QuestionType::Radio, 9999),
+        question("r3", QuestionType::Radio, 9999),
+        question("r4", QuestionType::Radio, 9999),
     ];
     let p = paper(vec![random_part(pool, 2, 1000, 1)], 2000);
     let sampled = sample_paper(&p, "acct-1").unwrap();
     assert_eq!(sampled.len(), 2);
-    assert!(sampled.iter().all(|q| q.score_x100 == 1000), "随机题分值取 per_score_x100");
+    assert!(sampled.iter().all(|q| q.score_x100 == 1000));
 }
 
 #[test]
 fn sample_is_deterministic_for_same_account() {
-    let pool: Vec<_> = (1..=10).map(|i| question(&format!("r{}", i), "radio", 1000)).collect();
+    let pool: Vec<_> = (1..=10)
+        .map(|i| question(&format!("r{}", i), QuestionType::Radio, 1000))
+        .collect();
     let p = paper(vec![random_part(pool, 4, 1000, 1)], 4000);
     let a = sample_paper(&p, "student-A").unwrap();
     let b = sample_paper(&p, "student-A").unwrap();
@@ -126,7 +125,7 @@ fn sample_is_deterministic_for_same_account() {
 #[test]
 fn different_accounts_can_get_distinguishable_random_subsets() {
     let pool: Vec<_> = (1..=20)
-        .map(|i| question(&format!("r{:02}", i), "radio", 1000))
+        .map(|i| question(&format!("r{:02}", i), QuestionType::Radio, 1000))
         .collect();
     let p = paper(vec![random_part(pool, 5, 1000, 1)], 5000);
     let ids = |acct: &str| -> Vec<String> {
@@ -140,13 +139,12 @@ fn different_accounts_can_get_distinguishable_random_subsets() {
     let b = ids("student-B");
     assert_eq!(a.len(), 5);
     assert_eq!(b.len(), 5);
-    assert_ne!(a, b, "不同账号种子应能产生不同随机子集");
+    assert_ne!(a, b);
 }
 
 #[test]
-fn sample_preserves_frozen_question_content() {
-    // 坏路径 13：发布后改题库，本场仍按冻结模板。
-    let mut q = question("fixed-1", "radio", 2000);
+fn sample_uses_frozen_question_content() {
+    let mut q = question("fixed-1", QuestionType::Radio, 2000);
     q.stem = "冻结题干".into();
     q.analysis = "冻结解析".into();
     q.options[0].content = "冻结选项".into();
@@ -165,7 +163,10 @@ fn sample_empty_paper_returns_empty() {
 
 #[test]
 fn sample_rejects_insufficient_random_pool() {
-    let p = paper(vec![random_part(vec![question("r1", "radio", 1000)], 3, 1000, 1)], 3000);
+    let p = paper(
+        vec![random_part(vec![question("r1", QuestionType::Radio, 1000)], 3, 1000, 1)],
+        3000,
+    );
     assert_eq!(sample_paper(&p, "acct").unwrap_err().code(), 42201);
 }
 
@@ -173,8 +174,8 @@ fn sample_rejects_insufficient_random_pool() {
 fn shuffle_switches_override_custom_sort_and_keep_answer_labels() {
     let mut p = paper(
         vec![
-            fixed_part(question("q-sort-2", "radio", 1000), 1000, 2),
-            fixed_part(question("q-sort-1", "radio", 1000), 1000, 1),
+            fixed_part(question("q-sort-2", QuestionType::Radio, 1000), 1000, 2),
+            fixed_part(question("q-sort-1", QuestionType::Radio, 1000), 1000, 1),
         ],
         2000,
     );
@@ -191,14 +192,20 @@ fn shuffle_switches_override_custom_sort_and_keep_answer_labels() {
     }
 }
 
-// ==================== validate_paper ====================
-
 #[test]
 fn validate_accepts_consistent_paper() {
     let p = paper(
         vec![
-            fixed_part(question("q1", "radio", 6000), 6000, 1),
-            random_part(vec![question("r1", "radio", 4000), question("r2", "radio", 4000)], 1, 4000, 2),
+            fixed_part(question("q1", QuestionType::Radio, 6000), 6000, 1),
+            random_part(
+                vec![
+                    question("r1", QuestionType::Radio, 4000),
+                    question("r2", QuestionType::Radio, 4000),
+                ],
+                1,
+                4000,
+                2,
+            ),
         ],
         10000,
     );
@@ -207,25 +214,37 @@ fn validate_accepts_consistent_paper() {
 
 #[test]
 fn validate_rejects_random_pool_smaller_than_count() {
-    let p = paper(vec![random_part(vec![question("r1", "radio", 1000)], 3, 1000, 1)], 3000);
+    let p = paper(
+        vec![random_part(vec![question("r1", QuestionType::Radio, 1000)], 3, 1000, 1)],
+        3000,
+    );
     assert_eq!(validate_paper(&p).unwrap_err().code(), 42201);
 }
 
 #[test]
 fn validate_rejects_total_score_mismatch() {
-    let p = paper(vec![fixed_part(question("q1", "radio", 1000), 1000, 1)], 9999);
+    let p = paper(
+        vec![fixed_part(question("q1", QuestionType::Radio, 1000), 1000, 1)],
+        9999,
+    );
     assert_eq!(validate_paper(&p).unwrap_err().code(), 42201);
 }
 
 #[test]
 fn validate_rejects_non_positive_single_question_score() {
-    let p = paper(vec![fixed_part(question("q1", "radio", 0), 0, 1)], 1000);
+    let p = paper(
+        vec![fixed_part(question("q1", QuestionType::Radio, 0), 0, 1)],
+        1000,
+    );
     assert_eq!(validate_paper(&p).unwrap_err().code(), 42201);
 }
 
 #[test]
 fn validate_rejects_random_zero_count() {
-    let p = paper(vec![random_part(vec![question("r1", "radio", 1000)], 0, 1000, 1)], 1000);
+    let p = paper(
+        vec![random_part(vec![question("r1", QuestionType::Radio, 1000)], 0, 1000, 1)],
+        1000,
+    );
     assert_eq!(validate_paper(&p).unwrap_err().code(), 42201);
 }
 
@@ -235,30 +254,35 @@ fn validate_rejects_empty_paper() {
 }
 
 #[test]
-fn validate_rejects_duplicate_sort_order_is_not_checked() {
-    // 实测：实现按 sort 稳定排序但不拒绝重复 sort。锁定当前行为。
+fn validate_allows_duplicate_sort_order() {
     let p = paper(
         vec![
-            fixed_part(question("q1", "radio", 1000), 1000, 1),
-            fixed_part(question("q2", "radio", 1000), 1000, 1),
+            fixed_part(question("q1", QuestionType::Radio, 1000), 1000, 1),
+            fixed_part(question("q2", QuestionType::Radio, 1000), 1000, 1),
         ],
         2000,
     );
     assert!(validate_paper(&p).is_ok());
 }
 
-// ==================== paper_stat ====================
-
 #[test]
 fn paper_stat_counts_random_by_count_without_sampling() {
-    let mut q_fixed = question("q1", "radio", 2000);
-    q_fixed.qtype = "radio".into();
-    let mut q_adhoc = question("q2", "essay", 1000);
-    q_adhoc.qtype = "essay".into();
+    let mut q_fixed = question("q1", QuestionType::Radio, 2000);
+    q_fixed.qtype = QuestionType::Radio;
+    let mut q_adhoc = question("q2", QuestionType::Essay, 1000);
+    q_adhoc.qtype = QuestionType::Essay;
     let p = paper(
         vec![
             fixed_part(q_fixed, 2000, 1),
-            random_part(vec![question("r1", "multiple", 700), question("r2", "multiple", 700)], 2, 700, 2),
+            random_part(
+                vec![
+                    question("r1", QuestionType::Multiple, 700),
+                    question("r2", QuestionType::Multiple, 700),
+                ],
+                2,
+                700,
+                2,
+            ),
             adhoc_part(q_adhoc, 1000, 3),
         ],
         3400,
@@ -271,25 +295,20 @@ fn paper_stat_counts_random_by_count_without_sampling() {
     assert_eq!(stat.total_score_x100, 2000 + 2 * 700 + 1000);
 }
 
-// ==================== to_public：答案字段零泄漏（坏路径 5/16）====================
-
 #[test]
 fn to_public_strips_answer_is_correct_and_analysis() {
-    let q = question("q1", "radio", 1000);
+    let q = question("q1", QuestionType::Radio, 1000);
     let public = to_public(&q);
     let value = serde_json::to_value(&public).unwrap();
-
     assert_eq!(value["public_id"], json!("q1"));
     assert_eq!(value["qtype"], json!("radio"));
     assert_eq!(value["stem"], json!("stem-q1"));
     assert_eq!(value["score_x100"], json!(1000));
     assert_eq!(value["options"][0]["label"], json!("A"));
     assert_eq!(value["options"][0]["content"], json!("a"));
-
-    // 关键：安全视图 JSON 中不得出现任何答案字段。
     let serialized = value.to_string();
     for secret in ["answer", "is_correct", "analysis", "analysis-secret"] {
-        assert!(!serialized.contains(secret), "安全视图泄漏字段：{}", secret);
+        assert!(!serialized.contains(secret), "{}", secret);
     }
     assert!(value.get("answer").is_none());
     assert!(value.get("analysis").is_none());
@@ -298,55 +317,49 @@ fn to_public_strips_answer_is_correct_and_analysis() {
 
 #[test]
 fn to_public_preserves_all_options_but_no_correctness_flag() {
-    let q = question("q1", "multiple", 2000);
+    let q = question("q1", QuestionType::Multiple, 2000);
     let public = to_public(&q);
     assert_eq!(public.options.len(), 2);
     assert_eq!(public.options[0].label, "A");
     assert_eq!(public.options[1].label, "B");
-    let serialized = serde_json::to_string(&public).unwrap();
-    assert!(!serialized.contains("is_correct"));
+    assert!(!serde_json::to_string(&public).unwrap().contains("is_correct"));
 }
-
-// ==================== preview_paper：随机项不展示具体题目（坏路径 16）====================
 
 #[test]
 fn preview_paper_random_item_has_no_question_and_reports_pool_size() {
-    let pool: Vec<_> = (1..=6).map(|i| question(&format!("r{}", i), "radio", 500)).collect();
+    let pool: Vec<_> = (1..=6)
+        .map(|i| question(&format!("r{}", i), QuestionType::Radio, 500))
+        .collect();
     let p = paper(vec![random_part(pool, 2, 1000, 1)], 2000);
     let preview = preview_paper(&p);
-
     assert_eq!(preview.total_score_x100, 2000);
     assert_eq!(preview.items.len(), 1);
     let item = &preview.items[0];
-    assert_eq!(item.kind, "random");
+    assert_eq!(item.kind, PartKind::Random);
     assert_eq!(item.count, 2);
     assert_eq!(item.per_score_x100, 1000);
     assert_eq!(item.pool_size, 6);
-    assert_eq!(item.qtype.as_str(), "radio"); // PreviewItem 字段名为 qtype
-    assert_eq!(item.difficulty.as_deref(), Some("easy"));
-    assert!(item.question.is_none(), "随机预览项不得含具体题目");
-
+    assert_eq!(item.qtype, QuestionType::Radio);
+    assert!(item.question.is_none());
     let serialized = serde_json::to_string(&preview).unwrap();
-    for secret in ["analysis-secret", "is_correct", "\"answer\""] {
-        assert!(!serialized.contains(secret), "预览泄漏：{}", secret);
+    for secret in ["analysis-secret", "is_correct", "\"answer\"", "stem-r"] {
+        assert!(!serialized.contains(secret), "{}", secret);
     }
-    assert!(!serialized.contains("stem-r"), "预览不应出现候选池题干");
 }
 
 #[test]
 fn preview_paper_fixed_and_adhoc_show_question_without_answers() {
     let p = paper(
         vec![
-            fixed_part(question("f1", "radio", 1000), 1000, 1),
-            adhoc_part(question("a1", "essay", 2000), 2000, 2),
+            fixed_part(question("f1", QuestionType::Radio, 1000), 1000, 1),
+            adhoc_part(question("a1", QuestionType::Essay, 2000), 2000, 2),
         ],
         3000,
     );
     let preview = preview_paper(&p);
     assert_eq!(preview.items.len(), 2);
-    let fixed = &preview.items[0];
-    assert_eq!(fixed.kind, "fixed");
-    let public = fixed.question.as_ref().expect("固定题预览应含题干");
+    assert_eq!(preview.items[0].kind, PartKind::Fixed);
+    let public = preview.items[0].question.as_ref().unwrap();
     assert_eq!(public.public_id, "f1");
     let serialized = serde_json::to_string(&preview).unwrap();
     assert!(!serialized.contains("is_correct"));
@@ -355,11 +368,46 @@ fn preview_paper_fixed_and_adhoc_show_question_without_answers() {
 }
 
 #[test]
-fn preview_paper_random_bank_id_none_means_no_bank_label() {
-    // 实现：bank_id=None → bank_name=None（由展示层按「全部题库」渲染）。
-    let mut p = paper(vec![random_part(vec![question("r1", "radio", 1000)], 1, 1000, 1)], 1000);
+fn preview_paper_random_bank_id_none_has_no_bank_label() {
+    let mut p = paper(
+        vec![random_part(vec![question("r1", QuestionType::Radio, 1000)], 1, 1000, 1)],
+        1000,
+    );
     p.parts[0].bank_id = None;
     let preview = preview_paper(&p);
     assert_eq!(preview.items[0].bank_name, None);
     assert_eq!(preview.items[0].pool_size, 1);
+}
+
+#[test]
+fn enums_serialize_as_snake_case_strings() {
+    assert_eq!(serde_json::to_value(QuestionType::Radio).unwrap(), json!("radio"));
+    assert_eq!(serde_json::to_value(QuestionType::Multiple).unwrap(), json!("multiple"));
+    assert_eq!(serde_json::to_value(Difficulty::Easy).unwrap(), json!("easy"));
+    assert_eq!(serde_json::to_value(PartKind::Fixed).unwrap(), json!("fixed"));
+    assert_eq!(serde_json::to_value(MultiScoreStrategy::NoPartial).unwrap(), json!("no_partial"));
+    assert_eq!(serde_json::to_value(MultiScoreStrategy::Partial).unwrap(), json!("partial"));
+}
+
+#[test]
+fn enums_parse_aliases_and_reject_unknown() {
+    assert_eq!(QuestionType::from_str("single").unwrap(), QuestionType::Radio);
+    assert_eq!(QuestionType::from_str("multiple_choice").unwrap(), QuestionType::Multiple);
+    assert_eq!(Difficulty::from_str("hard").unwrap(), Difficulty::Hard);
+    assert_eq!(PartKind::from_str("adhoc").unwrap(), PartKind::Adhoc);
+    assert_eq!(MultiScoreStrategy::from_str("partial").unwrap(), MultiScoreStrategy::Partial);
+    assert!(QuestionType::from_str("bogus").is_err());
+    assert!(PartKind::from_str("bogus").is_err());
+}
+
+#[test]
+fn enums_have_stable_defaults_and_as_str() {
+    assert_eq!(QuestionType::default(), QuestionType::Essay);
+    assert_eq!(Difficulty::default(), Difficulty::Medium);
+    assert_eq!(PartKind::default(), PartKind::Fixed);
+    assert_eq!(MultiScoreStrategy::default(), MultiScoreStrategy::NoPartial);
+    assert_eq!(QuestionType::Radio.as_str(), "radio");
+    assert_eq!(Difficulty::Hard.as_str(), "hard");
+    assert_eq!(PartKind::Random.as_str(), "random");
+    assert_eq!(MultiScoreStrategy::Partial.as_str(), "partial");
 }

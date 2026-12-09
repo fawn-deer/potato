@@ -1,26 +1,33 @@
-//! 动态考试须知生成（Spec §8.11）。
+//! 动态考试须知生成。
 //!
-//! 条目顺序固定、按条件出现；`exam.notice` 作为补充条目按行追加。
-//! 分数按整数 ×100 存储，展示时除以 100 保留 1 位小数。
+//! 固定条目按预定义顺序输出，条件条目在对应条件成立时出现；补充须知按行追加。
+//! 分数以整数百分之一分存储，展示时换算为一位小数。
 
-use crate::sampling::PaperStat;
+use crate::sampling::{MultiScoreStrategy, PaperStat};
 
+/// 须知生成所需的考试与试卷配置。
 pub struct NoticeInput<'a> {
+    /// 考试时长，单位分钟。
     pub duration_minutes: i64,
+    /// 及格线，单位百分之一分。
     pub pass_score_x100: i64,
+    /// 卷面统计结果，用于题量与题型构成。
     pub stat: &'a PaperStat,
+    /// 多选判分策略字符串，取值为 no_partial 或 partial。
     pub multi_score_strategy: &'a str,
+    /// 是否允许考生交卷后查看成绩单。
     pub allow_query: bool,
+    /// 补充须知原文，每行一条。
     pub extra_notice: &'a str,
 }
 
-/// 整数 ×100 转「保留 1 位小数」的字符串（四舍五入到十分位）。
+/// 将百分之一分转换为保留一位小数的字符串。
 fn fmt_score(x100: i64) -> String {
     let tenths = (x100 + 5) / 10;
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-/// 按 Spec §8.11 顺序统计题型计数（仅列非 0 项）。
+/// 汇总各题型的题量，题量为 0 的题型不返回。
 fn type_counts(stat: &PaperStat) -> Vec<(&'static str, i64)> {
     let get = |keys: &[&str]| -> i64 {
         keys.iter()
@@ -42,17 +49,15 @@ fn type_counts(stat: &PaperStat) -> Vec<(&'static str, i64)> {
     .collect()
 }
 
-/// 按 Spec §8.11 生成须知条目。
+/// 生成须知条目列表。
 pub fn build_notice_items(input: &NoticeInput) -> Vec<String> {
     let mut items = Vec::new();
 
-    // 1. 时长
     items.push(format!(
         "本场考试时长 {} 分钟，进入后立即计时，中途退出不暂停。",
         input.duration_minutes
     ));
 
-    // 2. 题量 / 总分 / 及格线
     items.push(format!(
         "共 {} 题，总分 {} 分，及格线 {} 分。",
         input.stat.total_count,
@@ -60,7 +65,6 @@ pub fn build_notice_items(input: &NoticeInput) -> Vec<String> {
         fmt_score(input.pass_score_x100)
     ));
 
-    // 3. 题型构成（仅列非 0 项）
     let counts = type_counts(input.stat);
     if !counts.is_empty() {
         let parts: Vec<String> = counts
@@ -73,13 +77,9 @@ pub fn build_notice_items(input: &NoticeInput) -> Vec<String> {
     let has_multiple = counts.iter().any(|(name, _)| *name == "多选");
     let has_subjective = counts.iter().any(|(name, _)| *name == "主观");
 
-    // 4. 多选判分（仅当有多选题）
     if has_multiple {
-        let rule = if input
-            .multi_score_strategy
-            .trim()
-            .eq_ignore_ascii_case("partial")
-        {
+        let strategy = MultiScoreStrategy::from(input.multi_score_strategy);
+        let rule = if strategy == MultiScoreStrategy::Partial {
             "少选得半分，错选不得分"
         } else {
             "少选、错选均不得分"
@@ -87,25 +87,19 @@ pub fn build_notice_items(input: &NoticeInput) -> Vec<String> {
         items.push(format!("多选题判分：{}。", rule));
     }
 
-    // 5. 主观题人工阅卷（仅当有主观题）
     if has_subjective {
         items.push("主观题由管理员人工阅卷，阅完才能看到最终总分。".into());
     }
 
-    // 6. 切屏记录
     items.push("系统会记录切屏行为，请勿切换页面。".into());
-
-    // 7. 交卷不可重答
     items.push("交卷后不可再次作答，本场仅一次机会。".into());
 
-    // 8. 查分分支
     if input.allow_query {
         items.push("交卷后可立即查看本场成绩单。".into());
     } else {
         items.push("本场不开放考生查分，成绩由管理员统一发布。".into());
     }
 
-    // 补充条目：按行拆分，去空行、去首尾空格
     for line in input.extra_notice.lines() {
         let trimmed = line.trim();
         if !trimmed.is_empty() {
@@ -151,10 +145,9 @@ mod tests {
 
     #[test]
     fn notice_fixed_items_order_and_base_branches() {
-        // Spec §14 坏路径 17：须知条目顺序与基础分支
         let s = stat(&[("radio", 2), ("judge", 1)], 10000, 3);
         let items = build_notice_items(&input(&s, "no_partial", true, ""));
-        assert_eq!(items.len(), 6, "无多选/主观时 8 条中有 2 条条件项不出现");
+        assert_eq!(items.len(), 6);
         assert_eq!(
             items[0],
             "本场考试时长 60 分钟，进入后立即计时，中途退出不暂停。"
@@ -168,7 +161,6 @@ mod tests {
 
     #[test]
     fn notice_multi_strategy_and_subjective_branches() {
-        // Spec §14 坏路径 17：多选策略 / 主观题分支
         let s = stat(&[("multiple", 3), ("essay", 2)], 10000, 5);
         let no_partial = build_notice_items(&input(&s, "no_partial", false, ""));
         assert_eq!(no_partial[2], "题型构成：多选 3 题、主观 2 题。");
@@ -186,7 +178,6 @@ mod tests {
 
     #[test]
     fn notice_extra_lines_trimmed_and_empty_dropped() {
-        // Spec §8.11 / §14：补充须知按行拆分、去空行、去首尾空格
         let s = stat(&[("radio", 1)], 10000, 1);
         let extra = "  第一条  \n\n  第二条\n   \n";
         let items = build_notice_items(&input(&s, "no_partial", true, extra));
@@ -197,7 +188,6 @@ mod tests {
 
     #[test]
     fn notice_score_format_one_decimal() {
-        // Spec §0：分数展示除以 100 保留 1 位小数
         let s = stat(&[("radio", 1)], 8650, 1);
         let items = build_notice_items(&input(&s, "no_partial", true, ""));
         assert!(items[1].contains("总分 86.5 分"));

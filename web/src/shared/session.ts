@@ -24,12 +24,19 @@ export function clearCandSid(): void {
   try { sessionStorage.removeItem(CAND_KEY); } catch { /* ignore */ }
 }
 
+/** 考生端本地保存的续答信息；仅包含对外 ULID，不含内部自增标识。 */
 export interface ExamLocal {
+  /** 考试对外 ULID。 */
   examUlid: string;
+  /** 答卷对外 ULID。 */
   attemptId: string;
+  /** 考生账号。 */
   account?: string;
+  /** 各题标记状态，键为作答项对外 ULID。 */
   marked?: Record<string, boolean>;
+  /** 当前题号，从 0 开始。 */
   idx?: number;
+  /** 各题作答，键为作答项对外 ULID。 */
   answers?: Record<string, string[] | string>;
 }
 export function getExamLocal(): ExamLocal | null {

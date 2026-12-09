@@ -1,6 +1,8 @@
 //! 试卷与组卷条目仓储，含冻结 / 复制辅助。
 
-use potato_core::sampling::{FrozenOption, FrozenPaper, FrozenPart, FrozenQuestion};
+use potato_core::sampling::{
+    Difficulty, FrozenOption, FrozenPaper, FrozenPart, FrozenQuestion, PartKind, QuestionType,
+};
 use potato_core::{AppError, AppResult};
 use potato_entity::{paper, paper_part, question, question_option};
 use sea_orm::{
@@ -242,13 +244,13 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
         let per_score = part.per_score_x100.unwrap_or(0);
         let count = part.count.unwrap_or(0);
         let mut fp = FrozenPart {
-            kind: part.kind.clone(),
+            kind: PartKind::from(part.kind.as_str()),
             score_x100: score,
             per_score_x100: per_score,
             count,
             bank_id: part.bank_id.map(i64::from),
-            question_type: part.question_type.clone(),
-            difficulty: part.difficulty.clone(),
+            question_type: part.question_type.as_deref().map(QuestionType::from),
+            difficulty: part.difficulty.as_deref().filter(|s| !s.is_empty()).map(Difficulty::from),
             question: None,
             pool: Vec::new(),
             sort: i64::from(part.sort),
@@ -332,13 +334,13 @@ async fn freeze_question(
     }
     Ok(FrozenQuestion {
         public_id: format!("q-{qid}"),
-        qtype: q.r#type,
+        qtype: QuestionType::from(q.r#type.as_str()),
         stem: q.stem,
         options,
         answer,
         analysis: q.analysis.unwrap_or_default(),
         score_x100,
-        difficulty: q.difficulty,
+        difficulty: Difficulty::from(q.difficulty.as_str()),
     })
 }
 
@@ -383,13 +385,17 @@ fn parse_adhoc(snapshot: &str, score: i64) -> AppResult<FrozenQuestion> {
         } else {
             adhoc.public_id
         },
-        qtype: adhoc.qtype,
+        qtype: adhoc.qtype.parse().map_err(|_| AppError::PaperInvalid("自建题题型非法".into()))?,
         stem: adhoc.stem,
         options,
         answer: adhoc.answer,
         analysis: adhoc.analysis,
         score_x100: score,
-        difficulty: adhoc.difficulty,
+        difficulty: if adhoc.difficulty.is_empty() {
+            Difficulty::Medium
+        } else {
+            adhoc.difficulty.parse().map_err(|_| AppError::PaperInvalid("自建题难度非法".into()))?
+        },
     })
 }
 

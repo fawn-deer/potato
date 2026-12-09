@@ -1,55 +1,286 @@
-//! 卷面冻结、抽题与统计（Spec §5.5 / §8.1 / §8.10）。
+//! 卷面冻结、抽题、统计与安全视图。
 //!
-//! 抽题以 `account` 为确定性种子：同一考生重进结果不变，不同考生结构一致；
-//! 固定题 / 自建题对所有考生相同。本模块不依赖 DB，也不依赖随机数 crate。
+//! 抽题以账号为确定性种子，同一账号重复抽题结果相同，不同账号题量与结构一致；
+//! 固定题和自建题对所有账号相同。安全视图剥离答案字段，供下发与预览使用。
 
 use std::collections::HashMap;
+use std::fmt;
+use std::ops::Deref;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
-/// 对外标识：26 位 ULID（非内部自增 id）；下发考生前必须经 `to_public` 剥离答案字段。
-#[derive(Clone, Serialize, Deserialize, Debug)]
-pub struct FrozenQuestion {
-    pub public_id: String,
-    pub qtype: String,
-    pub stem: String,
-    pub options: Vec<FrozenOption>,
-    pub answer: Vec<String>,
-    pub analysis: String,
-    pub score_x100: i64,
-    pub difficulty: String,
+macro_rules! string_enum {
+    ($name:ident, $default:expr) => {
+        impl FromStr for $name {
+            type Err = AppError;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Self::parse(s).ok_or_else(|| AppError::BadRequest(format!("未知取值: {}", s)))
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                $default
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(s: &str) -> Self {
+                Self::parse(s).unwrap_or_default()
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(s: String) -> Self {
+                Self::from(s.as_str())
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                self.as_str()
+            }
+        }
+
+        impl Deref for $name {
+            type Target = str;
+
+            fn deref(&self) -> &str {
+                self.as_str()
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                self.as_str() == *other
+            }
+        }
+
+        impl PartialEq<String> for $name {
+            fn eq(&self, other: &String) -> bool {
+                self.as_str() == other.as_str()
+            }
+        }
+
+        impl PartialEq<$name> for &str {
+            fn eq(&self, other: &$name) -> bool {
+                *self == other.as_str()
+            }
+        }
+    };
 }
 
+/// 题目类型。序列化为 snake_case 字符串。
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionType {
+    /// 单选题。
+    #[serde(alias = "single", alias = "single_choice")]
+    Radio,
+    /// 多选题。
+    #[serde(alias = "multi", alias = "checkbox", alias = "multiple_choice")]
+    Multiple,
+    /// 判断题。
+    #[serde(alias = "true_false", alias = "boolean")]
+    Judge,
+    /// 主观题，不参与自动判分。
+    #[serde(alias = "subjective", alias = "text")]
+    Essay,
+}
+
+impl QuestionType {
+    /// 字符串取值，与序列化结果一致。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            QuestionType::Radio => "radio",
+            QuestionType::Multiple => "multiple",
+            QuestionType::Judge => "judge",
+            QuestionType::Essay => "essay",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "radio" | "single" | "single_choice" => Some(QuestionType::Radio),
+            "multiple" | "multi" | "checkbox" | "multiple_choice" => Some(QuestionType::Multiple),
+            "judge" | "true_false" | "boolean" => Some(QuestionType::Judge),
+            "essay" | "subjective" | "text" => Some(QuestionType::Essay),
+            _ => None,
+        }
+    }
+}
+
+string_enum!(QuestionType, QuestionType::Essay);
+
+/// 题目难度。序列化为 snake_case 字符串。
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Difficulty {
+    /// 简单。
+    Easy,
+    /// 中等。
+    Medium,
+    /// 困难。
+    Hard,
+}
+
+impl Difficulty {
+    /// 字符串取值，与序列化结果一致。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Difficulty::Easy => "easy",
+            Difficulty::Medium => "medium",
+            Difficulty::Hard => "hard",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "easy" => Some(Difficulty::Easy),
+            "medium" => Some(Difficulty::Medium),
+            "hard" => Some(Difficulty::Hard),
+            _ => None,
+        }
+    }
+}
+
+string_enum!(Difficulty, Difficulty::Medium);
+
+/// 卷面条目类型。序列化为 snake_case 字符串。
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PartKind {
+    /// 固定题，题目内容冻结在条目中。
+    Fixed,
+    /// 随机规则，从冻结候选池抽取。
+    Random,
+    /// 自建题，不写入题库。
+    Adhoc,
+}
+
+impl PartKind {
+    /// 字符串取值，与序列化结果一致。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PartKind::Fixed => "fixed",
+            PartKind::Random => "random",
+            PartKind::Adhoc => "adhoc",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fixed" => Some(PartKind::Fixed),
+            "random" => Some(PartKind::Random),
+            "adhoc" => Some(PartKind::Adhoc),
+            _ => None,
+        }
+    }
+}
+
+string_enum!(PartKind, PartKind::Fixed);
+
+/// 多选题判分策略。序列化为 snake_case 字符串。
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum MultiScoreStrategy {
+    /// 少选和错选均不得分。
+    NoPartial,
+    /// 少选且无错选得一半分值，错选不得分。
+    Partial,
+}
+
+impl MultiScoreStrategy {
+    /// 字符串取值，与序列化结果一致。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MultiScoreStrategy::NoPartial => "no_partial",
+            MultiScoreStrategy::Partial => "partial",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "no_partial" => Some(MultiScoreStrategy::NoPartial),
+            "partial" => Some(MultiScoreStrategy::Partial),
+            _ => None,
+        }
+    }
+}
+
+string_enum!(MultiScoreStrategy, MultiScoreStrategy::NoPartial);
+
+/// 冻结题目快照，含正确答案与解析，仅用于服务端判分和阅卷。
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct FrozenQuestion {
+    /// 对外标识，26 位 ULID。
+    pub public_id: String,
+    /// 题目类型。
+    pub qtype: QuestionType,
+    /// 题干文本。
+    pub stem: String,
+    /// 选项列表，判断题使用 T / F 标签。
+    pub options: Vec<FrozenOption>,
+    /// 正确答案的选项标签集合，主观题为空。
+    pub answer: Vec<String>,
+    /// 答案解析，主观题可为空。
+    pub analysis: String,
+    /// 题目分值，单位百分之一分。
+    pub score_x100: i64,
+    /// 题目难度。
+    pub difficulty: Difficulty,
+}
+
+/// 冻结选项快照。
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenOption {
+    /// 选项标签，如 A / B / C / D，判断题为 T / F。
     pub label: String,
+    /// 选项文本内容。
     pub content: String,
+    /// 是否为正确选项，安全视图中不输出。
     pub is_correct: bool,
 }
 
-/// 候选安全视图：下发考生端 / 预览用，绝不含 answer / is_correct / analysis。
+/// 下发给考生端的题目安全视图，不含答案与解析。
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct PublicQuestion {
+    /// 对外标识，26 位 ULID。
     pub public_id: String,
-    pub qtype: String,
+    /// 题目类型。
+    pub qtype: QuestionType,
+    /// 题干文本。
     pub stem: String,
+    /// 选项安全视图列表。
     pub options: Vec<PublicOption>,
+    /// 题目分值，单位百分之一分。
     pub score_x100: i64,
 }
 
+/// 下发给考生端的选项安全视图，不含正确性标记。
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct PublicOption {
+    /// 选项标签。
     pub label: String,
+    /// 选项文本内容。
     pub content: String,
 }
 
-/// 冻结题 → 候选安全视图（剥离所有答案字段）；api 下发考生 / 预览前必须调用。
+/// 冻结题转为安全视图，丢弃 answer、is_correct 和 analysis。
 pub fn to_public(q: &FrozenQuestion) -> PublicQuestion {
     PublicQuestion {
         public_id: q.public_id.clone(),
-        qtype: q.qtype.clone(),
+        qtype: q.qtype,
         stem: q.stem.clone(),
         options: q
             .options
@@ -63,83 +294,108 @@ pub fn to_public(q: &FrozenQuestion) -> PublicQuestion {
     }
 }
 
-/// 预览视图（Spec §8.10）：随机规则以占位描述返回，不含具体抽到的题目与答案。
+/// 卷面预览视图，随机规则以占位描述呈现。
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct PaperPreview {
+    /// 按题序排列的预览条目。
     pub items: Vec<PreviewItem>,
+    /// 卷面总分，单位百分之一分。
     pub total_score_x100: i64,
 }
 
+/// 卷面预览条目。固定题和自建题展示题目安全视图，随机规则只展示抽取参数。
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct PreviewItem {
-    /// fixed / adhoc / random
-    pub kind: String,
+    /// 条目类型。
+    pub kind: PartKind,
+    /// 条目起始题号，从 1 开始。
     pub index_from: i64,
+    /// 条目结束题号，包含该序号。
     pub index_to: i64,
-    pub qtype: String,
+    /// 题目类型。
+    pub qtype: QuestionType,
+    /// 单题分值，单位百分之一分。
     pub score_x100: i64,
-    /// fixed / adhoc 才有值
+    /// 固定题和自建题的题目安全视图，随机规则为空。
     pub question: Option<PublicQuestion>,
+    /// 随机规则的题库名称，全部题库时为空。
     pub bank_name: Option<String>,
-    pub difficulty: Option<String>,
-    /// random 规则字段
+    /// 题目难度限制。
+    pub difficulty: Option<Difficulty>,
+    /// 随机规则的抽取数量，其余条目为 1。
     pub count: i64,
+    /// 随机规则的单题分值，单位百分之一分。
     pub per_score_x100: i64,
+    /// 随机规则冻结候选池的题量，其余条目为 0。
     pub pool_size: i64,
 }
 
+/// 组卷条目快照。
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenPart {
-    /// fixed / random / adhoc
-    pub kind: String,
-    /// fixed / adhoc 本题分值；random 用 per_score_x100
+    /// 条目类型。
+    pub kind: PartKind,
+    /// 固定题和自建题的单题分值，单位百分之一分。
     pub score_x100: i64,
-    /// random 每题分值
+    /// 随机规则的单题分值，单位百分之一分。
     pub per_score_x100: i64,
-    /// random 抽取数量
+    /// 随机规则的抽取数量。
     pub count: i64,
-    /// 随机规则字段（与 Spec §5.5 JSON 对齐）：bank_id=None 表示全部题库
+    /// 随机规则限定的题库标识，为空表示全部题库。
     pub bank_id: Option<i64>,
-    pub question_type: Option<String>,
-    pub difficulty: Option<String>,
-    /// fixed / adhoc
+    /// 随机规则限定的题型。
+    pub question_type: Option<QuestionType>,
+    /// 随机规则限定的难度。
+    pub difficulty: Option<Difficulty>,
+    /// 固定题和自建题的题目快照。
     pub question: Option<FrozenQuestion>,
-    /// random 候选池
+    /// 随机规则冻结的候选池。
     pub pool: Vec<FrozenQuestion>,
+    /// 条目在卷面中的顺序。
     pub sort: i64,
 }
 
+/// 冻结试卷快照。
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct FrozenPaper {
+    /// 试卷内部标识。
     pub paper_id: i64,
+    /// 试卷名称。
     pub name: String,
+    /// 卷面总分，单位百分之一分。
     pub total_score_x100: i64,
+    /// 是否打乱题目顺序。
     pub shuffle_questions: bool,
+    /// 是否打乱每题选项顺序。
     pub shuffle_options: bool,
+    /// 按题序排列的组卷条目。
     pub parts: Vec<FrozenPart>,
 }
 
+/// 卷面统计结果。
 #[derive(Debug, Default)]
 pub struct PaperStat {
+    /// 各题型的题量，键为题型字符串取值。
     pub counts: HashMap<String, i64>,
+    /// 卷面总分，单位百分之一分。
     pub total_score_x100: i64,
+    /// 卷面总题量。
     pub total_count: i64,
 }
 
-/// 确定性伪随机源：FNV-1a 64 位种子 + xorshift64*，避免引入额外依赖。
+/// 确定性伪随机源，使用 FNV-1a 64 位种子和 xorshift64*。
 struct DeterministicRng {
+    /// 当前内部状态，始终非零。
     state: u64,
 }
 
 impl DeterministicRng {
     fn from_account(account: &str) -> Self {
-        // FNV-1a 64
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for b in account.as_bytes() {
             hash ^= *b as u64;
             hash = hash.wrapping_mul(0x100_0000_01b3);
         }
-        // xorshift 要求非零状态
         let state = if hash == 0 {
             0x9e37_79b9_7f4a_7c15
         } else {
@@ -177,38 +433,29 @@ fn shuffle<T>(items: &mut [T], rng: &mut DeterministicRng) {
 }
 
 fn part_score(part: &FrozenPart) -> i64 {
-    match part.kind.trim().to_ascii_lowercase().as_str() {
-        "random" => part.count.max(0) * part.per_score_x100,
-        // fixed / adhoc 以行内 score_x100 为准
-        _ => part.score_x100,
+    match part.kind {
+        PartKind::Random => part.count.max(0) * part.per_score_x100,
+        PartKind::Fixed | PartKind::Adhoc => part.score_x100,
     }
 }
 
 fn part_count(part: &FrozenPart) -> i64 {
-    match part.kind.trim().to_ascii_lowercase().as_str() {
-        "random" => part.count.max(0),
-        _ => 1,
+    match part.kind {
+        PartKind::Random => part.count.max(0),
+        PartKind::Fixed | PartKind::Adhoc => 1,
     }
 }
 
-/// 该条目被计入统计的题型（随机规则按池内题型；池构造时题型一致）。
-fn part_qtype(part: &FrozenPart) -> &str {
-    match part.kind.trim().to_ascii_lowercase().as_str() {
-        "random" => part
-            .pool
-            .first()
-            .map(|q| q.qtype.as_str())
-            .unwrap_or("unknown"),
-        _ => part
-            .question
-            .as_ref()
-            .map(|q| q.qtype.as_str())
-            .unwrap_or("unknown"),
+fn part_qtype(part: &FrozenPart) -> QuestionType {
+    match part.kind {
+        PartKind::Random => part.pool.first().map(|q| q.qtype).unwrap_or_default(),
+        PartKind::Fixed | PartKind::Adhoc => {
+            part.question.as_ref().map(|q| q.qtype).unwrap_or_default()
+        }
     }
 }
 
-/// 构建卷面预览（Spec §8.10）：随机规则返回占位描述，不展示具体题目与答案，
-/// 也不触发抽题 / 写入答卷。固定题与自建题展示安全视图（不含答案与解析）。
+/// 生成卷面预览，随机规则只返回抽取参数与候选池大小，不触发抽题。
 pub fn preview_paper(paper: &FrozenPaper) -> PaperPreview {
     let mut parts: Vec<&FrozenPart> = paper.parts.iter().collect();
     parts.sort_by_key(|p| p.sort);
@@ -216,57 +463,52 @@ pub fn preview_paper(paper: &FrozenPaper) -> PaperPreview {
     let mut items: Vec<PreviewItem> = Vec::new();
     let mut index = 1i64;
     for part in parts {
-        match part.kind.trim().to_ascii_lowercase().as_str() {
-            "fixed" | "adhoc" => {
-                let qtype = part
-                    .question
-                    .as_ref()
-                    .map(|q| q.qtype.clone())
-                    .unwrap_or_default();
+        match part.kind {
+            PartKind::Fixed | PartKind::Adhoc => {
+                let qtype = part.question.as_ref().map(|q| q.qtype).unwrap_or_default();
                 let question = part.question.as_ref().map(to_public);
+                let difficulty = part.difficulty.or_else(|| {
+                    part.question
+                        .as_ref()
+                        .map(|q| q.difficulty)
+                        .filter(|d| *d != Difficulty::Medium)
+                });
                 items.push(PreviewItem {
-                    kind: part.kind.clone(),
+                    kind: part.kind,
                     index_from: index,
                     index_to: index,
                     qtype,
                     score_x100: part.score_x100,
                     question,
                     bank_name: None,
-                    difficulty: part.difficulty.clone().or_else(|| {
-                        part.question
-                            .as_ref()
-                            .map(|q| q.difficulty.clone())
-                            .filter(|d| !d.is_empty())
-                    }),
+                    difficulty,
                     count: 1,
                     per_score_x100: part.score_x100,
                     pool_size: 0,
                 });
                 index += 1;
             }
-            "random" => {
+            PartKind::Random => {
                 let qtype = part
                     .question_type
-                    .clone()
-                    .or_else(|| part.pool.first().map(|q| q.qtype.clone()))
+                    .or_else(|| part.pool.first().map(|q| q.qtype))
                     .unwrap_or_default();
                 let count = part.count.max(0);
                 items.push(PreviewItem {
-                    kind: part.kind.clone(),
+                    kind: part.kind,
                     index_from: index,
                     index_to: index + count - 1,
                     qtype,
                     score_x100: part.per_score_x100,
                     question: None,
                     bank_name: part.bank_id.map(|id| format!("题库 {}", id)),
-                    difficulty: part.difficulty.clone(),
+                    difficulty: part.difficulty,
                     count,
                     per_score_x100: part.per_score_x100,
                     pool_size: part.pool.len() as i64,
                 });
                 index += count;
             }
-            _ => {}
         }
     }
 
@@ -276,12 +518,10 @@ pub fn preview_paper(paper: &FrozenPaper) -> PaperPreview {
     }
 }
 
-/// 从冻结卷面抽题；`account` 作为随机种子；返回按 sort 排好序的逐题快照。
+/// 从冻结卷面抽题，返回按题目顺序排列的快照；账号决定随机部分的洗牌结果。
 ///
-/// - fixed / adhoc：全员相同，分值以行内 `score_x100` 为准。
-/// - random：从冻结候选池洗牌取 `count` 道，分值取 `per_score_x100`。
-/// - `shuffle_questions`：开启时打乱最终题序；关闭时按 sort 顺序。
-/// - `shuffle_options`：开启时打乱每题选项（正确答案随选项携带，`answer` 为标签不受影响）。
+/// 固定题和自建题的分值取条目中的 `score_x100`，随机题的分值取 `per_score_x100`。
+/// 题目乱序与选项乱序开关分别作用于最终题目顺序和每题选项顺序。
 pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQuestion>> {
     let mut rng = DeterministicRng::from_account(account);
     let mut parts: Vec<&FrozenPart> = paper.parts.iter().collect();
@@ -289,8 +529,8 @@ pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQ
 
     let mut questions: Vec<FrozenQuestion> = Vec::new();
     for part in parts {
-        match part.kind.trim().to_ascii_lowercase().as_str() {
-            "random" => {
+        match part.kind {
+            PartKind::Random => {
                 if part.count < 0 || part.per_score_x100 <= 0 {
                     return Err(AppError::PaperInvalid(format!(
                         "随机规则参数非法: count={}, per_score_x100={}",
@@ -311,7 +551,7 @@ pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQ
                     questions.push(q);
                 }
             }
-            "fixed" | "adhoc" => {
+            PartKind::Fixed | PartKind::Adhoc => {
                 let mut q = part.question.clone().ok_or_else(|| {
                     AppError::PaperInvalid(format!("条目缺少题目快照: sort={}", part.sort))
                 })?;
@@ -323,9 +563,6 @@ pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQ
                 }
                 q.score_x100 = part.score_x100;
                 questions.push(q);
-            }
-            other => {
-                return Err(AppError::PaperInvalid(format!("未知条目类型: {}", other)));
             }
         }
     }
@@ -341,10 +578,7 @@ pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQ
     Ok(questions)
 }
 
-/// 组卷校验（保存 / 发布前）；失败返回 `PaperInvalid`（42201）。
-///
-/// 注意：及格线不在 `FrozenPaper` 结构中（由考试配置持有），因此该项由调用方在
-/// 发布时校验；本函数校验单题分值、随机池题量与总分一致性。
+/// 校验卷面条目、随机池题量和总分；及格线由考试配置持有，不在本结构中。
 pub fn validate_paper(paper: &FrozenPaper) -> AppResult<()> {
     if paper.parts.is_empty() {
         return Err(AppError::PaperInvalid("试卷没有任何组卷条目".into()));
@@ -355,8 +589,8 @@ pub fn validate_paper(paper: &FrozenPaper) -> AppResult<()> {
 
     let mut sum = 0i64;
     for part in &paper.parts {
-        match part.kind.trim().to_ascii_lowercase().as_str() {
-            "random" => {
+        match part.kind {
+            PartKind::Random => {
                 if part.count <= 0 {
                     return Err(AppError::PaperInvalid(format!(
                         "随机抽取数量必须大于 0: sort={}",
@@ -378,7 +612,7 @@ pub fn validate_paper(paper: &FrozenPaper) -> AppResult<()> {
                     )));
                 }
             }
-            "fixed" | "adhoc" => {
+            PartKind::Fixed | PartKind::Adhoc => {
                 if part.question.is_none() {
                     return Err(AppError::PaperInvalid(format!(
                         "条目缺少题目快照: sort={}",
@@ -391,9 +625,6 @@ pub fn validate_paper(paper: &FrozenPaper) -> AppResult<()> {
                         part.sort
                     )));
                 }
-            }
-            other => {
-                return Err(AppError::PaperInvalid(format!("未知条目类型: {}", other)));
             }
         }
         sum += part_score(part);
@@ -408,13 +639,13 @@ pub fn validate_paper(paper: &FrozenPaper) -> AppResult<()> {
     Ok(())
 }
 
-/// 统计题量 / 题型 / 总分（随机规则按 `count` 计，不触发抽样）。
+/// 统计各题型题量、总题量和总分；随机规则按抽取数量计入，不执行抽题。
 pub fn paper_stat(paper: &FrozenPaper) -> PaperStat {
     let mut stat = PaperStat::default();
     for part in &paper.parts {
         let count = part_count(part);
         stat.counts
-            .entry(part_qtype(part).to_string())
+            .entry(part_qtype(part).as_str().to_string())
             .and_modify(|c| *c += count)
             .or_insert(count);
         stat.total_count += count;
@@ -427,10 +658,10 @@ pub fn paper_stat(paper: &FrozenPaper) -> PaperStat {
 mod tests {
     use super::*;
 
-    fn q(qtype: &str, label: &str) -> FrozenQuestion {
+    fn q(qtype: QuestionType, label: &str) -> FrozenQuestion {
         FrozenQuestion {
             public_id: format!("q-{}", label),
-            qtype: qtype.into(),
+            qtype,
             stem: format!("题干 {}", label),
             options: vec![
                 FrozenOption {
@@ -447,13 +678,13 @@ mod tests {
             answer: vec!["A".into()],
             analysis: "解析".into(),
             score_x100: 1000,
-            difficulty: "easy".into(),
+            difficulty: Difficulty::Easy,
         }
     }
 
-    fn fixed(sort: i64, qtype: &str, label: &str, score: i64) -> FrozenPart {
+    fn fixed(sort: i64, qtype: QuestionType, label: &str, score: i64) -> FrozenPart {
         FrozenPart {
-            kind: "fixed".into(),
+            kind: PartKind::Fixed,
             score_x100: score,
             per_score_x100: 0,
             count: 0,
@@ -468,7 +699,7 @@ mod tests {
 
     fn random_part(sort: i64, pool_size: usize, count: i64, per_score: i64) -> FrozenPart {
         FrozenPart {
-            kind: "random".into(),
+            kind: PartKind::Random,
             score_x100: 0,
             per_score_x100: per_score,
             count,
@@ -477,7 +708,7 @@ mod tests {
             difficulty: None,
             question: None,
             pool: (0..pool_size)
-                .map(|i| q("radio", &format!("r{}", i)))
+                .map(|i| q(QuestionType::Radio, &format!("r{}", i)))
                 .collect(),
             sort,
         }
@@ -495,13 +726,12 @@ mod tests {
     }
 
     #[test]
-    fn sample_same_account_twice_is_identical() {
-        // Spec §14 抽题一致性：同账号两次结果相同
+    fn same_account_produces_identical_sample() {
         let p = paper(
             vec![
-                fixed(1, "radio", "f1", 2000),
+                fixed(1, QuestionType::Radio, "f1", 2000),
                 random_part(2, 10, 3, 1000),
-                fixed(3, "essay", "a1", 2000),
+                fixed(3, QuestionType::Essay, "a1", 2000),
             ],
             7000,
         );
@@ -514,13 +744,12 @@ mod tests {
     }
 
     #[test]
-    fn sample_different_accounts_same_structure_and_fixed_questions() {
-        // Spec §14 抽题一致性：不同账号题目集合结构一致，固定题相同
+    fn different_accounts_have_same_structure_and_fixed_questions() {
         let p = paper(
             vec![
-                fixed(1, "radio", "f1", 2000),
+                fixed(1, QuestionType::Radio, "f1", 2000),
                 random_part(2, 10, 3, 1000),
-                fixed(3, "essay", "a1", 2000),
+                fixed(3, QuestionType::Essay, "a1", 2000),
             ],
             7000,
         );
@@ -534,10 +763,12 @@ mod tests {
     }
 
     #[test]
-    fn sample_respects_sort_and_shuffle_switches() {
-        // Spec §8.1 乱序开关：题目乱序覆盖自定义顺序，选项乱序不影响答案标签
+    fn sample_honors_sort_and_shuffle_switches() {
         let mut p = paper(
-            vec![fixed(2, "radio", "f2", 1000), fixed(1, "radio", "f1", 1000)],
+            vec![
+                fixed(2, QuestionType::Radio, "f2", 1000),
+                fixed(1, QuestionType::Radio, "f1", 1000),
+            ],
             2000,
         );
         let ordered = sample_paper(&p, "A001").unwrap();
@@ -547,46 +778,44 @@ mod tests {
         p.shuffle_options = true;
         let shuffled = sample_paper(&p, "A001").unwrap();
         assert_eq!(shuffled.len(), 2);
-        // 选项乱序后 is_correct 与 label 仍绑定，answer 仍为 A
-        for q in &shuffled {
-            assert!(q.options.iter().any(|o| o.label == "A" && o.is_correct));
-            assert_eq!(q.answer, vec!["A".to_string()]);
+        for question in &shuffled {
+            assert!(question
+                .options
+                .iter()
+                .any(|o| o.label == "A" && o.is_correct));
+            assert_eq!(question.answer, vec!["A".to_string()]);
         }
     }
 
     #[test]
-    fn validate_paper_ok_and_total_mismatch() {
-        // Spec §8.1 组卷校验
+    fn validate_accepts_consistent_paper_and_rejects_total_mismatch() {
         let p = paper(
-            vec![fixed(1, "radio", "f1", 2000), random_part(2, 5, 2, 1000)],
+            vec![
+                fixed(1, QuestionType::Radio, "f1", 2000),
+                random_part(2, 5, 2, 1000),
+            ],
             4000,
         );
         assert!(validate_paper(&p).is_ok());
-        let bad = paper(vec![fixed(1, "radio", "f1", 2000)], 9999);
-        assert_eq!(
-            validate_paper(&bad).unwrap_err().code(),
-            42201,
-            "组卷校验失败错误码"
-        );
+        let bad = paper(vec![fixed(1, QuestionType::Radio, "f1", 2000)], 9999);
+        assert_eq!(validate_paper(&bad).unwrap_err().code(), 42201);
     }
 
     #[test]
-    fn validate_paper_pool_short_and_zero_score_bad_paths() {
-        // Spec §14 坏路径 3：随机池题量不足
+    fn validate_rejects_short_pool_and_zero_score() {
         let p = paper(vec![random_part(1, 2, 3, 1000)], 3000);
         assert!(validate_paper(&p).is_err());
-        let p = paper(vec![fixed(1, "radio", "f1", 0)], 0);
+        let p = paper(vec![fixed(1, QuestionType::Radio, "f1", 0)], 0);
         assert!(validate_paper(&p).is_err());
     }
 
     #[test]
-    fn paper_stat_counts_by_count_not_sampling() {
-        // Spec §8.11 统计按 count，不抽样
+    fn paper_stat_counts_by_count_without_sampling() {
         let p = paper(
             vec![
-                fixed(1, "radio", "f1", 2000),
+                fixed(1, QuestionType::Radio, "f1", 2000),
                 random_part(2, 10, 3, 1000),
-                fixed(3, "essay", "a1", 2000),
+                fixed(3, QuestionType::Essay, "a1", 2000),
             ],
             7000,
         );
@@ -599,18 +828,16 @@ mod tests {
 
     #[test]
     fn to_public_strips_all_answer_fields() {
-        // 契约 §2.3：to_public 剥离 answer / is_correct / analysis
-        let mut original = q("multiple", "q1");
+        let mut original = q(QuestionType::Multiple, "q1");
         original.answer = vec!["A".into(), "C".into()];
         original.analysis = "机密解析".into();
         original.options[0].is_correct = true;
         let public = to_public(&original);
         assert_eq!(public.public_id, original.public_id);
-        assert_eq!(public.qtype, "multiple");
+        assert_eq!(public.qtype, QuestionType::Multiple);
         assert_eq!(public.stem, original.stem);
         assert_eq!(public.score_x100, original.score_x100);
         assert_eq!(public.options.len(), original.options.len());
-        // 序列化结果不含任何答案字段
         let json = serde_json::to_string(&public).unwrap();
         assert!(!json.contains("is_correct"));
         assert!(!json.contains("answer"));
@@ -619,13 +846,12 @@ mod tests {
     }
 
     #[test]
-    fn preview_paper_random_items_have_no_question_or_answers() {
-        // 契约 §2.3 / Spec §8.10：随机项为占位，question=None，不含答案
-        let mut fixed_q = q("radio", "f1");
+    fn preview_random_items_have_no_question_or_answers() {
+        let mut fixed_q = q(QuestionType::Radio, "f1");
         fixed_q.answer = vec!["A".into()];
         fixed_q.analysis = "解析".into();
         let fixed_part = FrozenPart {
-            kind: "fixed".into(),
+            kind: PartKind::Fixed,
             score_x100: 2000,
             per_score_x100: 0,
             count: 0,
@@ -637,15 +863,19 @@ mod tests {
             sort: 1,
         };
         let random_part = FrozenPart {
-            kind: "random".into(),
+            kind: PartKind::Random,
             score_x100: 0,
             per_score_x100: 1000,
             count: 3,
             bank_id: Some(7),
-            question_type: Some("radio".into()),
-            difficulty: Some("medium".into()),
+            question_type: Some(QuestionType::Radio),
+            difficulty: Some(Difficulty::Medium),
             question: None,
-            pool: vec![q("radio", "r1"), q("radio", "r2"), q("radio", "r3")],
+            pool: vec![
+                q(QuestionType::Radio, "r1"),
+                q(QuestionType::Radio, "r2"),
+                q(QuestionType::Radio, "r3"),
+            ],
             sort: 2,
         };
         let p = paper(vec![fixed_part, random_part], 5000);
@@ -653,26 +883,46 @@ mod tests {
         assert_eq!(preview.total_score_x100, 5000);
         assert_eq!(preview.items.len(), 2);
 
-        // 固定题：展示安全视图，索引 1..=1
         assert_eq!(preview.items[0].kind, "fixed");
         assert_eq!(preview.items[0].index_from, 1);
         assert_eq!(preview.items[0].index_to, 1);
         assert!(preview.items[0].question.is_some());
 
-        // 随机题：占位描述，question=None，索引 2..=4，规则字段完整
-        let r = &preview.items[1];
-        assert_eq!(r.kind, "random");
-        assert_eq!(r.question, None, "随机项不得携带具体题目");
-        assert_eq!(r.index_from, 2);
-        assert_eq!(r.index_to, 4);
-        assert_eq!(r.count, 3);
-        assert_eq!(r.per_score_x100, 1000);
-        assert_eq!(r.pool_size, 3);
-        assert_eq!(r.bank_name.as_deref(), Some("题库 7"));
-        assert_eq!(r.difficulty.as_deref(), Some("medium"));
-        // 整体序列化不得泄漏答案 / 解析
+        let item = &preview.items[1];
+        assert_eq!(item.kind, "random");
+        assert_eq!(item.question, None);
+        assert_eq!(item.index_from, 2);
+        assert_eq!(item.index_to, 4);
+        assert_eq!(item.count, 3);
+        assert_eq!(item.per_score_x100, 1000);
+        assert_eq!(item.pool_size, 3);
+        assert_eq!(item.bank_name.as_deref(), Some("题库 7"));
+        assert_eq!(item.difficulty.as_deref(), Some("medium"));
         let json = serde_json::to_string(&preview).unwrap();
         assert!(!json.contains("analysis"));
         assert!(!json.contains("is_correct"));
+    }
+
+    #[test]
+    fn string_enums_serialize_as_snake_case_and_round_trip() {
+        assert_eq!(
+            serde_json::to_string(&QuestionType::Multiple).unwrap(),
+            "\"multiple\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Difficulty::Medium).unwrap(),
+            "\"medium\""
+        );
+        assert_eq!(
+            serde_json::to_string(&PartKind::Random).unwrap(),
+            "\"random\""
+        );
+        assert_eq!(
+            serde_json::to_string(&MultiScoreStrategy::NoPartial).unwrap(),
+            "\"no_partial\""
+        );
+        let parsed: QuestionType = "single_choice".parse().unwrap();
+        assert_eq!(parsed, QuestionType::Radio);
+        assert!("unknown".parse::<QuestionType>().is_err());
     }
 }

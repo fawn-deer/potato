@@ -1,8 +1,4 @@
-//! `potato_store::MemoryStore` trait 行为测试（§2.6 / Spec §7）。
-//! 按契约签名编写；infra agent 实现 MemoryStore 后即可运行。
-//! 覆盖会话存储、租约锁（set_nx / renew_if_equal / del_if_equal）与前缀清理语义。
-//! 注意：MemoryStore 为单元结构体，通常内部用全局共享状态；为避免并行测试互相干扰，
-//! 每个用例使用唯一 key 前缀。
+//! 内存存储的读写、租约锁与前缀删除行为测试。
 
 use potato_store::MemoryStore;
 use potato_store::Store;
@@ -51,7 +47,6 @@ async fn del_missing_key_is_noop() {
 
 #[tokio::test]
 async fn set_nx_succeeds_only_once() {
-    // 租约锁：只有一个竞争者能拿到锁。
     let s = store();
     assert!(s.set_nx("t06:lock", b"owner-1", TTL).await.unwrap());
     assert!(!s.set_nx("t06:lock", b"owner-2", TTL).await.unwrap());
@@ -110,16 +105,14 @@ async fn del_by_prefix_removes_only_matching_keys() {
 
 #[tokio::test]
 async fn ttl_expiry_makes_key_unavailable() {
-    // 短 TTL 验证过期语义；若 MemoryStore 未实现惰性过期，此测试会失败。
     let s = store();
     s.set("t13:short", b"v", Duration::from_millis(80)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(s.get("t13:short").await.unwrap().is_none(), "过期 key 应不可读");
+    assert!(s.get("t13:short").await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn concurrent_set_nx_has_exactly_one_winner() {
-    // 单账号单设备 / 租约锁并发语义。
     let mut handles = Vec::new();
     for i in 0..8 {
         let s = store();
@@ -135,5 +128,5 @@ async fn concurrent_set_nx_has_exactly_one_winner() {
             winners += 1;
         }
     }
-    assert_eq!(winners, 1, "并发抢锁应只有一个赢家");
+    assert_eq!(winners, 1);
 }

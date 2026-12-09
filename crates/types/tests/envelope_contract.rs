@@ -1,5 +1,4 @@
-//! `potato-types` 响应信封契约测试（§2.7）。
-//! 不依赖任何实现 agent，当前即可运行。
+//! 响应信封与分页结构的序列化测试。
 
 use potato_types::{err, ApiEnvelope, Page};
 use serde_json::json;
@@ -18,7 +17,6 @@ fn api_envelope_ok_serializes_code_message_data() {
 
 #[test]
 fn api_envelope_ok_free_function() {
-    // 契约 §2.7：`pub fn ok<T>(data: T) -> ApiEnvelope<T>` 自由函数。
     let env = potato_types::ok(json!({ "submitted": true }));
     assert_eq!(env.code, 0);
     assert_eq!(env.message, "ok");
@@ -29,7 +27,7 @@ fn api_envelope_ok_free_function() {
 }
 
 #[test]
-fn api_envelope_ok_uses_associated_function_as_alternative() {
+fn api_envelope_ok_with_object_payload() {
     let env = ApiEnvelope::ok("hello");
     assert_eq!(env.data, Some("hello"));
     assert_eq!(env.code, 0);
@@ -59,8 +57,7 @@ fn err_envelope_has_null_data_and_nonzero_code() {
 }
 
 #[test]
-fn err_envelope_covers_all_spec_error_codes() {
-    // Spec §6.4
+fn err_envelope_covers_all_error_codes() {
     for code in [40001, 40101, 40102, 40301, 40401, 40901, 40902, 42201, 42202, 50001] {
         let env = err(code, "x");
         assert_eq!(env.code, code);
@@ -92,7 +89,6 @@ fn page_empty_still_reports_zero_total() {
 
 #[test]
 fn page_total_pages_ceil_divides_and_never_below_one() {
-    // Spec §6.3：页码越界钳制到最后一页；空列表仍视为第 1 页。
     assert_eq!(Page::<u64>::new(vec![], 0, 1, 10).total_pages(), 1);
     assert_eq!(Page::<u64>::new(vec![], 0, 3, 10).total_pages(), 1);
     assert_eq!(Page::<u64>::new(vec![], 10, 1, 10).total_pages(), 1);
