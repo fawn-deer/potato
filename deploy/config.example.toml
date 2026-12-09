@@ -1,3 +1,4 @@
+#:schema ../docs/config.schema.json
 # potato 考试系统配置样本
 # 结构校验见 docs/config.schema.json
 # 配置来源：内置默认值 + 本文件（启动时作为第一个命令行参数传入）
