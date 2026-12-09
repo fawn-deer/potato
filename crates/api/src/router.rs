@@ -1,0 +1,159 @@
+//! 路由注册。
+
+use axum::routing::{delete, get, post, put};
+use axum::Router;
+
+use crate::error::{into_json, ApiResult};
+use crate::handler::admin::{exam as admin_exam, general as admin_general, paper as admin_paper};
+use crate::handler::exam as exam_handler;
+use crate::middleware;
+use crate::state::AppState;
+
+/// 健康检查响应。
+#[derive(Debug, serde::Serialize)]
+pub struct HealthDto {
+    /// 服务状态字符串。
+    pub status: String,
+}
+
+/// 存活探针。
+pub async fn healthz() -> ApiResult<HealthDto> {
+    into_json(HealthDto {
+        status: "ok".to_owned(),
+    })
+}
+
+/// 就绪探针：检查数据库连通性。
+pub async fn readyz(State(state): State<AppState>) -> ApiResult<HealthDto> {
+    potato_db::repos::check_connection(&state.db).await?;
+    into_json(HealthDto {
+        status: "ok".to_owned(),
+    })
+}
+
+use axum::extract::State;
+
+/// 构建完整应用路由。
+pub fn app_router(state: AppState) -> Router {
+    let admin_public = Router::new().route("/auth/login", post(admin_general::login));
+
+    let admin_protected = Router::new()
+        .route("/auth/logout", post(admin_general::logout))
+        .route("/me", get(admin_general::me))
+        .route("/banks", get(admin_general::list_banks).post(admin_general::create_bank))
+        .route(
+            "/banks/{id}",
+            put(admin_general::update_bank).delete(admin_general::delete_bank),
+        )
+        .route(
+            "/questions",
+            get(admin_general::list_questions).post(admin_general::create_question),
+        )
+        .route(
+            "/questions/{id}",
+            put(admin_general::update_question).delete(admin_general::delete_question),
+        )
+        .route("/papers", get(admin_paper::list_papers).post(admin_paper::create_paper))
+        .route(
+            "/papers/{id}",
+            get(admin_paper::get_paper)
+                .put(admin_paper::save_paper)
+                .delete(admin_paper::delete_paper),
+        )
+        .route("/papers/{id}/copy", post(admin_paper::copy_paper))
+        .route("/papers/{id}/check", post(admin_paper::check_paper))
+        .route("/papers/{id}/preview", post(admin_paper::preview_paper_paper))
+        .route("/exams", get(admin_exam::list_exams).post(admin_exam::create_exam))
+        .route(
+            "/exams/{id}",
+            get(admin_exam::get_exam)
+                .put(admin_exam::update_exam)
+                .delete(admin_exam::delete_exam),
+        )
+        .route("/exams/{id}/publish", post(admin_exam::publish_exam))
+        .route("/exams/{id}/close", post(admin_exam::close_exam))
+        .route("/exams/{id}/qrcode", get(admin_exam::exam_qrcode))
+        .route("/exams/{id}/preview", get(admin_exam::exam_preview))
+        .route(
+            "/exams/{id}/candidates",
+            get(admin_exam::list_candidates).post(admin_exam::add_candidate),
+        )
+        .route(
+            "/exams/{id}/candidates/import",
+            post(admin_exam::import_candidates),
+        )
+        .route(
+            "/exams/{id}/candidates/copyable",
+            get(admin_exam::copyable_exams),
+        )
+        .route(
+            "/exams/{id}/candidates/copy",
+            post(admin_exam::copy_candidates),
+        )
+        .route(
+            "/exams/{id}/candidates/{cid}",
+            delete(admin_exam::remove_candidate),
+        )
+        .route(
+            "/exams/{id}/candidates/{cid}/retake",
+            post(admin_exam::retake_candidate),
+        )
+        .route("/exams/{id}/grading", get(admin_exam::grading))
+        .route(
+            "/exams/{id}/grading/sheet",
+            post(admin_exam::grade_by_person),
+        )
+        .route(
+            "/exams/{id}/grading/question",
+            post(admin_exam::grade_by_question),
+        )
+        .route("/exams/{id}/sheets/{account}", get(admin_exam::sheet_detail))
+        .route("/exams/{id}/results", get(admin_exam::results))
+        .route("/exams/{id}/results/export", get(admin_exam::export_results))
+        .route("/exams/{id}/results/stats", get(admin_exam::result_stats))
+        .route(
+            "/exams/{id}/results/question-stats",
+            get(admin_exam::question_stats),
+        )
+        .route("/sheets/{public_id}/rescore", post(admin_exam::rescore_sheet))
+        .route("/settings", get(admin_general::get_settings).put(admin_general::put_settings))
+        .route(
+            "/admins",
+            get(admin_general::list_admins).post(admin_general::create_admin),
+        )
+        .route("/admins/{id}", put(admin_general::update_admin))
+        .route("/audit-logs", get(admin_general::audit_logs))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            middleware::require_admin_session,
+        ));
+
+    let admin = Router::new().merge(admin_public).merge(admin_protected);
+
+    let exam_public = Router::new()
+        .route("/entry/{public_id}", get(exam_handler::entry))
+        .route("/login", post(exam_handler::login));
+
+    let exam_protected = Router::new()
+        .route("/session", get(exam_handler::session))
+        .route("/paper", get(exam_handler::paper))
+        .route("/answers/{item_public_id}", put(exam_handler::save_answer))
+        .route("/events", post(exam_handler::record_event))
+        .route("/submit", post(exam_handler::submit))
+        .route("/result", get(exam_handler::result))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            middleware::require_candidate_session,
+        ));
+
+    let exam = Router::new().merge(exam_public).merge(exam_protected);
+
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
+        .nest("/api/admin", admin)
+        .nest("/api/exam", exam)
+        .fallback(middleware::fallback)
+        .layer(axum::middleware::from_fn(middleware::security_headers))
+        .with_state(state)
+}

@@ -7,16 +7,26 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "exam")]
 pub struct Model {
     #[sea_orm(primary_key)]
+    /// 自增主键。
     pub id: i32,
     #[sea_orm(unique)]
+    /// 对外标识，26 位 ULID。
     pub public_id: String,
+    /// 名称。
     pub name: String,
+    /// 场次名称。
     pub session_name: String,
+    /// 试卷自增 ID。
     pub paper_id: i32,
+    /// 最早进入时间，RFC3339 字符串。
     pub earliest_enter_at: String,
+    /// 最晚进入时间，RFC3339 字符串。
     pub latest_enter_at: String,
+    /// 考试时长，单位分钟。
     pub duration_minutes: i64,
+    /// 补充说明文本。
     pub notice: Option<String>,
+    /// 及格线，单位百分之一分。
     pub pass_score_x100: i64,
     /// argon2，本场统一口令
     pub unified_password_hash: String,

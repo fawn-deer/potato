@@ -13,15 +13,21 @@ use super::{map_err, now_rfc3339, pagination};
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct QuestionWithOptions {
     #[serde(flatten)]
+    /// question 字段。
     pub question: question::Model,
+    /// 选项列表。
     pub options: Vec<question_option::Model>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct QuestionFilter {
+    /// 所属题库自增 ID。
     pub bank_id: Option<i32>,
+    /// 题目类型字符串。
     pub qtype: Option<String>,
+    /// 难度字符串。
     pub difficulty: Option<String>,
+    /// 搜索关键词。
     pub kw: Option<String>,
 }
 
@@ -108,19 +114,29 @@ pub async fn options_of(
 #[derive(Debug, Clone)]
 pub struct NewQuestion {
     pub bank_id: i32,
+    /// 题目类型字符串。
     pub qtype: String,
+    /// 题干文本。
     pub stem: String,
+    /// 分值，单位百分之一分。
     pub score_x100: i64,
+    /// 解析文本。
     pub analysis: Option<String>,
+    /// 难度字符串。
     pub difficulty: String,
+    /// 选项列表。
     pub options: Vec<NewOption>,
 }
 
 #[derive(Debug, Clone)]
 pub struct NewOption {
+    /// 选项标签。
     pub label: String,
+    /// 选项文本内容。
     pub content: String,
+    /// 是否为正确答案。
     pub is_correct: bool,
+    /// 排序序号。
     pub sort: i32,
 }
 

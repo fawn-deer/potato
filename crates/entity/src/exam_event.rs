@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "exam_event")]
 pub struct Model {
     #[sea_orm(primary_key)]
+    /// 自增主键。
     pub id: i32,
+    /// 答卷自增 ID。
     pub sheet_id: i32,
     /// enter / switch_screen / exit_fullscreen / submit / resume
     pub event_type: String,

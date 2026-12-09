@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "app_setting")]
 pub struct Model {
     #[sea_orm(primary_key)]
+    /// 配置键。
     pub key: String,
+    /// 配置值。
     pub value: String,
 }
 

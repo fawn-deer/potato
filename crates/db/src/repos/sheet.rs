@@ -1,4 +1,4 @@
-//! 答卷 / 逐题答案 / 判分结果 / 阅卷 / 成绩 仓储（Spec §8.3~§8.8）。
+//! 答卷 / 逐题答案 / 判分结果 / 阅卷 / 成绩 仓储。
 
 use potato_core::sampling::{FrozenQuestion, sample_paper};
 use potato_core::{AppError, AppResult};
@@ -20,7 +20,9 @@ pub const SHEET_FAILED: &str = "score_failed";
 #[derive(Debug, Clone, Default)]
 pub struct RosterRow {
     pub name: String,
+    /// 考生账号。
     pub account: String,
+    /// 企业或部门。
     pub dept: Option<String>,
 }
 
@@ -212,6 +214,16 @@ pub async fn submit(
         .await
         .map_err(map_err)?;
     Ok(result.rows_affected > 0)
+}
+
+/// 列出作答中的答卷。
+pub async fn list_in_progress(db: &DatabaseConnection) -> AppResult<Vec<answer_sheet::Model>> {
+    answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::Status.eq(SHEET_IN_PROGRESS))
+        .order_by_asc(answer_sheet::Column::Id)
+        .all(db)
+        .await
+        .map_err(map_err)
 }
 
 /// ticker B 阶段：超时结算（in_progress 且超时）。
@@ -415,14 +427,23 @@ pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) ->
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingPersonRow {
+    /// 答卷数据。
     pub sheet: answer_sheet::Model,
+    /// 考生数据。
     pub candidate: exam_candidate::Model,
+    /// 客观题分，单位分。
     pub objective_score: f64,
+    /// 主观题分，单位分。
     pub subjective_score: f64,
+    /// 总分，单位分。
     pub total_score: f64,
+    /// 是否及格。
     pub is_pass: Option<bool>,
+    /// 状态。
     pub status: String,
+    /// 切屏次数。
     pub switch_count: i64,
+    /// 交卷时间。
     pub submit_at: Option<String>,
 }
 
@@ -474,8 +495,11 @@ pub async fn grading_by_person(
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingSummary {
+    /// 待处理数量。
     pub pending: u64,
+    /// 已阅卷数量。
     pub graded: u64,
+    /// 总数量。
     pub total: u64,
 }
 
@@ -508,11 +532,17 @@ pub async fn grading_summary(db: &DatabaseConnection, exam_id: i32) -> AppResult
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingQuestionGroup {
     pub question_id: Option<i32>,
+    /// 对外标识，26 位 ULID。
     pub public_id: String,
+    /// 题目快照 JSON 字符串。
     pub question_snapshot: String,
+    /// 题干文本。
     pub stem: String,
+    /// 题目类型字符串。
     pub qtype: String,
+    /// 分值，单位百分之一分。
     pub score_x100: i64,
+    /// 未评分份数。
     pub ungraded_count: usize,
 }
 
@@ -677,11 +707,17 @@ async fn finalize_manual_grading(db: &DatabaseConnection, sheet_id: i32) -> AppR
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ResultStats {
+    /// 已阅卷数量。
     pub graded: u64,
+    /// 及格人数。
     pub passed: u64,
+    /// 平均分，单位分。
     pub avg: f64,
+    /// 最高分，单位分。
     pub max: f64,
+    /// 最低分，单位分。
     pub min: f64,
+    /// 待处理数量。
     pub pending: u64,
 }
 
@@ -718,12 +754,19 @@ pub async fn result_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<Re
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ResultRow {
+    /// 答卷数据。
     pub sheet: answer_sheet::Model,
+    /// 考生数据。
     pub candidate: exam_candidate::Model,
+    /// 客观题分，单位分。
     pub objective_score: f64,
+    /// 主观题分，单位分。
     pub subjective_score: f64,
+    /// 总分，单位分。
     pub total_score: f64,
+    /// 是否及格。
     pub is_pass: Option<bool>,
+    /// 切屏次数。
     pub switch_count: i64,
 }
 
@@ -778,10 +821,15 @@ pub async fn results(
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct QuestionStatRow {
     pub public_id: String,
+    /// 题干文本。
     pub stem: String,
+    /// 题目类型字符串。
     pub qtype: String,
+    /// 作答次数。
     pub answered: u64,
+    /// 正确次数。
     pub correct: u64,
+    /// 正确率。
     pub rate: f64,
 }
 

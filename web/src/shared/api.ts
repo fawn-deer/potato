@@ -81,6 +81,7 @@ async function request<T>(
     throw new ApiError(50001, '无法连接后端服务，请检查网络或切换到演示数据模式');
   }
   const env = await parseEnvelope<T>(res);
+  if (opts?.raw) return env as T;
   return assertOk(env);
 }
 

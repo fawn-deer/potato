@@ -1,4 +1,4 @@
-//! 数据库连接与启动校验（Spec §4）。
+//! 数据库连接与启动校验。
 //!
 //! - `standalone`：SQLite，内存 Store；文件锁由 api 启动入口持有。
 //! - `standalone + redis`：SQLite，Redis Store。
@@ -35,6 +35,7 @@ impl RunMode {
 #[derive(Clone, Debug)]
 pub struct DbConn {
     pub conn: DatabaseConnection,
+    /// 运行模式字符串。
     pub mode: RunMode,
     /// DSN 是否 SQLite（用于启动校验）
     pub is_sqlite: bool,

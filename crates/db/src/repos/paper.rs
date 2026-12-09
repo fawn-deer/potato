@@ -15,7 +15,9 @@ use super::{map_err, now_rfc3339, pagination};
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct PaperWithParts {
     #[serde(flatten)]
+    /// 试卷数据。
     pub paper: paper::Model,
+    /// 组卷条目列表。
     pub parts: Vec<paper_part::Model>,
 }
 
@@ -89,14 +91,23 @@ pub async fn create(db: &DatabaseConnection, name: &str, total_score_x100: i64) 
 #[derive(Debug, Clone)]
 pub struct PartInput {
     pub kind: String,
+    /// 题目自增 ID。
     pub question_id: Option<i32>,
+    /// 自建题快照 JSON 字符串。
     pub adhoc_snapshot: Option<String>,
+    /// 分值，单位百分之一分。
     pub score_x100: Option<i64>,
+    /// 所属题库自增 ID。
     pub bank_id: Option<i32>,
+    /// 题目类型字符串。
     pub question_type: Option<String>,
+    /// 难度字符串。
     pub difficulty: Option<String>,
+    /// 抽取数量。
     pub count: Option<i64>,
+    /// 单题分值，单位百分之一分。
     pub per_score_x100: Option<i64>,
+    /// 排序序号。
     pub sort: i32,
 }
 
@@ -303,7 +314,7 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
 }
 
 /// 从题库题目 + 选项生成冻结题快照（对外 public_id 用题目的 ULID 风格标识：这里用 q-{id}）。
-/// 契约要求考生可见标识为 ULID；题库题目无 public_id 列，使用确定性派生串。
+/// 题库题目无对外标识列，使用题目 ID 派生的确定性标识。
 async fn freeze_question(
     db: &DatabaseConnection,
     qid: i32,

@@ -2650,6 +2650,7 @@ dependencies = [
  "qrcode",
  "rust-embed",
  "rust_xlsxwriter",
+ "sea-orm",
  "serde",
  "serde_json",
  "thiserror",

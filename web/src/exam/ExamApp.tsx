@@ -24,6 +24,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   const [idx, setIdx] = useState(0);
   const [remain, setRemain] = useState(0);
   const [switches, setSwitches] = useState(0);
+  const [agreed, setAgreed] = useState(false);
 
   const [result, setResult] = useState<ExamResultDTO | null>(null);
   const [submitType, setSubmitType] = useState<'manual' | 'timeout'>('manual');
@@ -103,7 +104,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           setMarked(local.marked || {}); setIdx(local.idx || 0);
           loadPaper(true);
         } else {
-          setAnswers({}); setMarked({}); setIdx(0);
+          setAnswers({}); setMarked({}); setIdx(0); setAgreed(false);
           setStep('notice');
         }
       }).catch((e: any) => setErr(e.message || '登录失败'));
@@ -201,11 +202,8 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             <div className="notice">
               <h3>考试须知</h3>
               <ol>{noticeItems.map((t, i) => <li key={i}>{t}</li>)}</ol>
-              <label className="checkline"><input type="checkbox" id="agree" onChange={e => {
-                const btn = document.getElementById('btnStart') as HTMLButtonElement;
-                if (btn) btn.disabled = !e.target.checked;
-              }} /><span>我已阅读并同意上述考试规则</span></label>
-              <button className="btn btn-block" id="btnStart" disabled style={{ marginTop: 18 }} onClick={startExam}>开始答题</button>
+              <label className="checkline"><input type="checkbox" id="agree" checked={agreed} onChange={e => setAgreed(e.target.checked)} /><span>我已阅读并同意上述考试规则</span></label>
+              <button className="btn btn-block" id="btnStart" disabled={!agreed} style={{ marginTop: 18 }} onClick={startExam}>开始答题</button>
             </div>
           </div>}
           {step === 'answering' && cur && <div>

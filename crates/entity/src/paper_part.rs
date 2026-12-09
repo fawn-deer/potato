@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "paper_part")]
 pub struct Model {
     #[sea_orm(primary_key)]
+    /// 自增主键。
     pub id: i32,
+    /// 试卷自增 ID。
     pub paper_id: i32,
     /// fixed / random / adhoc
     pub kind: String,
@@ -23,6 +25,7 @@ pub struct Model {
     pub difficulty: Option<String>,
     pub count: Option<i64>,
     pub per_score_x100: Option<i64>,
+    /// 排序序号。
     pub sort: i32,
 }
 

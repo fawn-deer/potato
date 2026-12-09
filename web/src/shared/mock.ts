@@ -724,6 +724,11 @@ export async function mockRequest<T>(method: string, path: string, body: any): P
         if (!s) fail(40401, '答卷不存在');
         return ok(sheetDto(e, s));
       }
+      if (action === 'results' && seg[4] === 'stats' && method === 'GET') {
+        const graded = Object.values(e.submissions).filter(s => s.total != null).map(s => s.total as number);
+        return ok({ graded: graded.length, passed: graded.filter(t => t >= e.pass).length, avg: graded.length ? fmt(graded.reduce((a, b) => a + b, 0) / graded.length) : 0, max: graded.length ? Math.max(...graded) : 0, min: graded.length ? Math.min(...graded) : 0, pending: Object.values(e.submissions).filter(s => s.status === 'pending_grading').length });
+      }
+      if (action === 'results' && seg[4] === 'question-stats' && method === 'GET') return ok(questionStats(e));
       if (action === 'results' && method === 'GET') {
         const kw = String(qb.kw || '').trim().toLowerCase(), pass = qb.pass || '';
         const all = Object.values(e.submissions).filter(s => s.status === 'pending_grading' || s.status === 'graded');
@@ -743,11 +748,6 @@ export async function mockRequest<T>(method: string, path: string, body: any): P
         };
         return ok({ ...paginate(list.map(s => ({ ...sheetDto(e, s), is_pass: s.total == null ? null : s.total >= e.pass, pass_score: e.pass })), Number(qb.page) || 1, Number(qb.page_size) || 10), stats });
       }
-      if (action === 'results' && seg[4] === 'stats' && method === 'GET') {
-        const graded = Object.values(e.submissions).filter(s => s.total != null).map(s => s.total as number);
-        return ok({ graded: graded.length, passed: graded.filter(t => t >= e.pass).length, avg: graded.length ? fmt(graded.reduce((a, b) => a + b, 0) / graded.length) : 0, max: graded.length ? Math.max(...graded) : 0, min: graded.length ? Math.min(...graded) : 0, pending: Object.values(e.submissions).filter(s => s.status === 'pending_grading').length });
-      }
-      if (action === 'results' && seg[4] === 'question-stats' && method === 'GET') return ok(questionStats(e));
       if (method === 'GET') return ok(examDto(e));
       if (method === 'PUT') {
         if (qb.paper_id && String(qb.paper_id) !== e.paperId && e.status !== 'draft') fail(40901, '考试已开始，卷面已冻结，不能更换试卷');

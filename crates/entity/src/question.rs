@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "question")]
 pub struct Model {
     #[sea_orm(primary_key)]
+    /// 自增主键。
     pub id: i32,
+    /// 所属题库自增 ID。
     pub bank_id: i32,
     /// radio / multiple / judge / essay
     pub r#type: String,

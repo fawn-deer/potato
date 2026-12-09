@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { adminApi, downloadCsv } from '../shared/api';
-import type { BankDTO, QuestionDTO, Page as PageType, OptionDTO } from '../shared/types';
+import type { BankDTO, QuestionDTO, Page as PageType, OptionDTO, QuestionType, Difficulty } from '../shared/types';
 import { TYPE_LABEL, DIFF_LABEL } from '../shared/types';
 import { fmtScore } from '../shared/format';
 import { Field, Modal, Pager, Pill, Empty, confirmDialog, toast } from '../shared/ui';
 
-const TYPES = ['radio', 'multiple', 'judge', 'essay'];
-const DIFFS = ['easy', 'medium', 'hard'];
+const TYPES: QuestionType[] = ['radio', 'multiple', 'judge', 'essay'];
+const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
 
 export function BankPage() {
   const [banks, setBanks] = useState<PageType<BankDTO>>({ items: [], total: 0, page: 1, page_size: 8 });
@@ -15,7 +15,7 @@ export function BankPage() {
   const [qPage, setQPage] = useState(1);
   const [qSize, setQSize] = useState(10);
   const [kw, setKw] = useState('');
-  const [type, setType] = useState('');
+  const [type, setType] = useState<QuestionType | ''>('');
   const [questions, setQuestions] = useState<PageType<QuestionDTO>>({ items: [], total: 0, page: 1, page_size: 10 });
   const [modal, setModal] = useState<{ kind: 'bank' | 'question'; id?: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -98,7 +98,7 @@ export function BankPage() {
           </div>
           <div className="toolbar">
             <input placeholder="搜索本库题干" value={kw} onChange={e => { setKw(e.target.value); setQPage(1); }} style={{ width: 220 }} />
-            <select value={type} onChange={e => { setType(e.target.value); setQPage(1); }}>
+            <select value={type} onChange={e => { setType(e.target.value as QuestionType | ''); setQPage(1); }}>
               <option value="">全部题型</option>
               {TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
             </select>
@@ -159,9 +159,9 @@ function BankForm({ id, onClose, onSaved }: { id?: string; onClose: () => void; 
 }
 
 function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: string; onClose: () => void; onSaved: () => void }) {
-  const [type, setType] = useState('radio');
+  const [type, setType] = useState<QuestionType>('radio');
   const [score, setScore] = useState(20);
-  const [difficulty, setDifficulty] = useState('easy');
+  const [difficulty, setDifficulty] = useState<Difficulty>('easy');
   const [bank, setBank] = useState(bankId);
   const [stem, setStem] = useState('');
   const [analysis, setAnalysis] = useState('');
@@ -184,7 +184,7 @@ function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: s
     }).catch(() => {});
   }, [id, bankId]);
 
-  function changeType(t: string) {
+  function changeType(t: QuestionType) {
     setType(t);
     if (t === 'judge') setOptions([
       { k: 'T', content: '正确', correct: true }, { k: 'F', content: '错误', correct: false },
@@ -210,9 +210,9 @@ function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: s
   return <Modal wide title={id ? '编辑题目' : '新增题目'} subtitle="单选题与判断题只有一个正确答案" onClose={onClose}
     footer={<><button className="btn sec" onClick={onClose}>取消</button><button className="btn" onClick={save}>保存</button></>}>
     <div className="form-grid">
-      <Field label="题型"><select value={type} onChange={e => changeType(e.target.value)}>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select></Field>
+      <Field label="题型"><select value={type} onChange={e => changeType(e.target.value as QuestionType)}>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select></Field>
       <Field label="分值"><input type="number" min={1} value={score} onChange={e => setScore(Number(e.target.value))} /></Field>
-      <Field label="难度"><select value={difficulty} onChange={e => setDifficulty(e.target.value)}>{DIFFS.map(d => <option key={d} value={d}>{DIFF_LABEL[d]}</option>)}</select></Field>
+      <Field label="难度"><select value={difficulty} onChange={e => setDifficulty(e.target.value as Difficulty)}>{DIFFS.map(d => <option key={d} value={d}>{DIFF_LABEL[d]}</option>)}</select></Field>
       <Field label="归属题库"><select value={bank} onChange={e => setBank(e.target.value)}>{banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
       <Field label="题干" full><textarea style={{ minHeight: 70 }} value={stem} onChange={e => setStem(e.target.value)} /></Field>
     </div>

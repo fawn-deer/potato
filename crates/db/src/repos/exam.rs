@@ -1,4 +1,4 @@
-//! 考试场次与名单仓储（Spec §8.2 / §8.9）。
+//! 考试场次与名单仓储。
 
 use potato_core::{AppError, AppResult, rules::ExamStatus};
 use potato_entity::{exam, exam_candidate};
@@ -11,6 +11,7 @@ use super::{map_err, new_ulid, now_rfc3339, pagination, parse_rfc3339};
 
 #[derive(Debug, Clone, Default)]
 pub struct ExamFilter {
+    /// 搜索关键词。
     pub kw: Option<String>,
 }
 
@@ -65,15 +66,25 @@ pub async fn is_paper_referenced(db: &DatabaseConnection, paper_id: i32) -> AppR
 
 #[derive(Debug, Clone)]
 pub struct NewExam {
+    /// 名称。
     pub name: String,
+    /// 场次名称。
     pub session_name: String,
+    /// 试卷自增 ID。
     pub paper_id: i32,
+    /// 最早进入时间，RFC3339 字符串。
     pub earliest_enter_at: String,
+    /// 最晚进入时间，RFC3339 字符串。
     pub latest_enter_at: String,
+    /// 考试时长，单位分钟。
     pub duration_minutes: i64,
+    /// 补充说明文本。
     pub notice: Option<String>,
+    /// 及格线，单位百分之一分。
     pub pass_score_x100: i64,
+    /// 本场统一口令 argon2 哈希。
     pub unified_password_hash: String,
+    /// 多选判分策略字符串。
     pub multi_score_strategy: Option<String>,
 }
 
@@ -115,14 +126,23 @@ pub async fn create(db: &DatabaseConnection, new: NewExam) -> AppResult<exam::Mo
 #[derive(Debug, Clone, Default)]
 pub struct ExamPatch {
     pub name: Option<String>,
+    /// 场次名称。
     pub session_name: Option<String>,
+    /// 试卷自增 ID。
     pub paper_id: Option<i32>,
+    /// 最早进入时间，RFC3339 字符串。
     pub earliest_enter_at: Option<String>,
+    /// 最晚进入时间，RFC3339 字符串。
     pub latest_enter_at: Option<String>,
+    /// 考试时长，单位分钟。
     pub duration_minutes: Option<i64>,
+    /// 补充说明文本。
     pub notice: Option<Option<String>>,
+    /// 及格线，单位百分之一分。
     pub pass_score_x100: Option<i64>,
+    /// 本场统一口令 argon2 哈希。
     pub unified_password_hash: Option<String>,
+    /// 多选判分策略字符串。
     pub multi_score_strategy: Option<Option<String>>,
 }
 

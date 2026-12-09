@@ -1,0 +1,426 @@
+//! 管理端：认证、题库、题目、管理员、设置、审计。
+
+use axum::extract::{Path, Query, State};
+use axum::Json;
+use serde::Deserialize;
+use potato_core::{AppError, AppResult};
+use potato_db::repos;
+use potato_entity::question_bank;
+
+use crate::dto::{
+    AdminLoginRequest, AdminRequest, BankRequest, IdDto, PageQuery, SessionDto, SettingsDto,
+    SettingsRequest,
+};
+use crate::error::{into_json, ApiError, ApiResult};
+use crate::middleware::Admin;
+use crate::state::AppState;
+
+fn first_page() -> u64 {
+    1
+}
+
+/// 题目筛选查询参数。
+#[derive(Debug, Deserialize)]
+pub struct QuestionQuery {
+    /// 题库 ID。
+    #[serde(default)]
+    pub bank_id: Option<i32>,
+    /// 题型字符串。
+    #[serde(default)]
+    pub qtype: Option<String>,
+    /// 难度字符串。
+    #[serde(default)]
+    pub difficulty: Option<String>,
+    /// 关键词。
+    #[serde(default)]
+    pub kw: Option<String>,
+    /// 页码。
+    #[serde(default = "first_page")]
+    pub page: u64,
+    /// 每页条数。
+    #[serde(default)]
+    pub page_size: u64,
+}
+
+fn ulid() -> String {
+    potato_db::repos::new_ulid()
+}
+
+/// 管理员登录。
+pub async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<AdminLoginRequest>,
+) -> ApiResult<SessionDto> {
+    let admin = repos::admin::get_admin_by_username(&state.db, &body.username)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized)?;
+    if admin.status != 1 {
+        return Err(AppError::Forbidden.into());
+    }
+    verify_password(&body.password, &admin.password_hash)?;
+    let sid = ulid();
+    let session = crate::state::AdminSession {
+        id: admin.id,
+        username: admin.username.clone(),
+    };
+    let ttl = std::time::Duration::from_secs(state.config.security.session_admin_ttl_hours * 3600);
+    state.put_admin_session(&sid, &session, ttl).await?;
+    into_json(SessionDto {
+        sid,
+        username: admin.username,
+    })
+}
+
+/// 校验 argon2 口令哈希。
+pub fn verify_password(password: &str, hash: &str) -> AppResult<()> {
+    use argon2::password_hash::{PasswordVerifier, phc::PasswordHash};
+    let parsed = PasswordHash::new(hash)
+        .map_err(|_| AppError::Internal("口令哈希格式非法".into()))?;
+    argon2::Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .map_err(|_| AppError::Unauthorized)
+}
+
+/// 生成 argon2 口令哈希。
+pub fn hash_password(password: &str) -> AppResult<String> {
+    use argon2::password_hash::PasswordHasher;
+    argon2::Argon2::default()
+        .hash_password(password.as_bytes())
+        .map(|h| h.to_string())
+        .map_err(|e| AppError::Internal(format!("口令哈希失败: {e}")))
+}
+
+/// 管理员登出。
+pub async fn logout(
+    State(state): State<AppState>,
+    _admin: Admin,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<()> {
+    if let Some(sid) = headers.get("x-session-id").and_then(|v| v.to_str().ok()) {
+        state.del_admin_session(sid).await?;
+    }
+    Ok(Json(potato_types::ApiEnvelope::ok_empty()))
+}
+
+/// 当前管理员信息。
+pub async fn me(admin: Admin) -> ApiResult<SessionDto> {
+    into_json(SessionDto {
+        sid: String::new(),
+        username: admin.0.username,
+    })
+}
+
+/// 题库列表。
+pub async fn list_banks(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<PageQuery>,
+) -> ApiResult<potato_types::Page<BankDto>> {
+    let (items, total) = repos::bank::list(&state.db, query.page, query.page_size).await?;
+    let mut dtos = Vec::with_capacity(items.len());
+    for b in items {
+        dtos.push(BankDto {
+            id: b.id,
+            name: b.name,
+            description: b.description,
+            status: b.status,
+            question_count: repos::bank::question_count(&state.db, b.id).await?,
+        });
+    }
+    Ok(Json(potato_types::ok(potato_types::Page::new(
+        dtos,
+        total,
+        query.page.max(1),
+        8,
+    ))))
+}
+
+/// 题库响应。
+#[derive(Debug, serde::Serialize)]
+pub struct BankDto {
+    /// 自增 ID。
+    pub id: i32,
+    /// 题库名称。
+    pub name: String,
+    /// 题库说明。
+    pub description: Option<String>,
+    /// 启用状态。
+    pub status: i32,
+    /// 题目数量。
+    pub question_count: u64,
+}
+
+/// 建题库。
+pub async fn create_bank(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Json(body): Json<BankRequest>,
+) -> ApiResult<IdDto> {
+    let bank = repos::bank::create(&state.db, &body.name, body.description.as_deref()).await?;
+    into_json(IdDto { id: bank.id })
+}
+
+/// 改题库。
+pub async fn update_bank(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Path(id): Path<i32>,
+    Json(body): Json<BankRequest>,
+) -> ApiResult<IdDto> {
+    let bank = repos::bank::update(&state.db, id, &body.name, body.description.as_deref()).await?;
+    into_json(IdDto { id: bank.id })
+}
+
+/// 删题库。
+pub async fn delete_bank(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Path(id): Path<i32>,
+) -> ApiResult<()> {
+    repos::bank::delete(&state.db, id).await?;
+    Ok(Json(potato_types::ApiEnvelope::ok_empty()))
+}
+
+/// 题目列表。
+pub async fn list_questions(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<QuestionQuery>,
+) -> ApiResult<potato_types::Page<repos::question::QuestionWithOptions>> {
+    let filter = repos::question::QuestionFilter {
+        bank_id: query.bank_id,
+        qtype: query.qtype,
+        difficulty: query.difficulty,
+        kw: query.kw,
+    };
+    let (items, total) = repos::question::list(&state.db, filter, query.page, query.page_size).await?;
+    Ok(Json(potato_types::ok(potato_types::Page::new(
+        items,
+        total,
+        query.page.max(1),
+        query.page_size.max(10),
+    ))))
+}
+
+/// 新建题目请求。
+#[derive(Debug, Deserialize)]
+pub struct QuestionRequest {
+    /// 题库 ID。
+    pub bank_id: i32,
+    /// 题型字符串。
+    pub qtype: String,
+    /// 题干。
+    pub stem: String,
+    /// 分值，单位百分之一分。
+    pub score_x100: i64,
+    /// 解析。
+    #[serde(default)]
+    pub analysis: Option<String>,
+    /// 难度字符串。
+    pub difficulty: String,
+    /// 选项列表。
+    #[serde(default)]
+    pub options: Vec<OptionRequest>,
+}
+
+/// 题目选项请求。
+#[derive(Debug, Deserialize)]
+pub struct OptionRequest {
+    /// 选项标签。
+    pub label: String,
+    /// 选项内容。
+    pub content: String,
+    /// 是否正确答案。
+    pub is_correct: bool,
+    /// 排序序号。
+    pub sort: i32,
+}
+
+fn to_new_question(body: QuestionRequest) -> repos::question::NewQuestion {
+    repos::question::NewQuestion {
+        bank_id: body.bank_id,
+        qtype: body.qtype,
+        stem: body.stem,
+        score_x100: body.score_x100,
+        analysis: body.analysis,
+        difficulty: body.difficulty,
+        options: body
+            .options
+            .into_iter()
+            .map(|o| repos::question::NewOption {
+                label: o.label,
+                content: o.content,
+                is_correct: o.is_correct,
+                sort: o.sort,
+            })
+            .collect(),
+    }
+}
+
+/// 新建题目。
+pub async fn create_question(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Json(body): Json<QuestionRequest>,
+) -> ApiResult<IdDto> {
+    let q = repos::question::create(&state.db, to_new_question(body)).await?;
+    into_json(IdDto { id: q.question.id })
+}
+
+/// 更新题目。
+pub async fn update_question(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Path(id): Path<i32>,
+    Json(body): Json<QuestionRequest>,
+) -> ApiResult<IdDto> {
+    let q = repos::question::update(&state.db, id, to_new_question(body)).await?;
+    into_json(IdDto { id: q.question.id })
+}
+
+/// 删除题目。
+pub async fn delete_question(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Path(id): Path<i32>,
+) -> ApiResult<()> {
+    repos::question::delete(&state.db, id).await?;
+    Ok(Json(potato_types::ApiEnvelope::ok_empty()))
+}
+
+/// 管理员列表。
+pub async fn list_admins(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Vec<AdminDto>> {
+    let admins = repos::admin::list_admins(&state.db).await?;
+    into_json(
+        admins
+            .into_iter()
+            .map(|a| AdminDto {
+                id: a.id,
+                username: a.username,
+                status: a.status,
+            })
+            .collect(),
+    )
+}
+
+/// 管理员响应。
+#[derive(Debug, serde::Serialize)]
+pub struct AdminDto {
+    /// 自增 ID。
+    pub id: i32,
+    /// 登录账号。
+    pub username: String,
+    /// 启用状态。
+    pub status: i32,
+}
+
+/// 新建管理员。
+pub async fn create_admin(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Json(body): Json<AdminRequest>,
+) -> ApiResult<IdDto> {
+    let hash = hash_password(body.password.as_deref().unwrap_or("admin123"))?;
+    let a = repos::admin::create_admin(&state.db, &body.username, &hash).await?;
+    into_json(IdDto { id: a.id })
+}
+
+/// 更新管理员（启用 / 停用 / 重置密码）。
+pub async fn update_admin(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Path(id): Path<i32>,
+    Json(body): Json<AdminRequest>,
+) -> ApiResult<IdDto> {
+    let hash = match body.password.as_deref().filter(|s| !s.is_empty()) {
+        Some(pw) => Some(hash_password(pw)?),
+        None => None,
+    };
+    let a = repos::admin::update_admin(&state.db, id, Some(body.status), hash.as_deref()).await?;
+    into_json(IdDto { id: a.id })
+}
+
+/// 读取系统设置。
+pub async fn get_settings(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<SettingsDto> {
+    let system_name = repos::setting::get_or(&state.db, "system_name", "培训考试系统").await?;
+    let pass = repos::setting::get_or(&state.db, "default_pass_score_x100", "6000")
+        .await?
+        .parse::<i64>()
+        .unwrap_or(6000);
+    let strategy = repos::setting::get_or(&state.db, "multi_score_strategy", "no_partial").await?;
+    let allow = repos::setting::get_or(&state.db, "allow_query", "true").await?;
+    let threshold = repos::setting::get_or(&state.db, "switch_warn_threshold", "3")
+        .await?
+        .parse::<i64>()
+        .unwrap_or(3);
+    into_json(SettingsDto {
+        system_name,
+        default_pass_score_x100: pass,
+        multi_score_strategy: strategy,
+        allow_query: allow == "true" || allow == "1",
+        switch_warn_threshold: threshold,
+    })
+}
+
+/// 写入系统设置。
+pub async fn put_settings(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Json(body): Json<SettingsRequest>,
+) -> ApiResult<SettingsDto> {
+    if let Some(v) = body.system_name {
+        repos::setting::set(&state.db, "system_name", &v).await?;
+    }
+    if let Some(v) = body.default_pass_score_x100 {
+        repos::setting::set(&state.db, "default_pass_score_x100", &v.to_string()).await?;
+    }
+    if let Some(v) = body.multi_score_strategy {
+        if v != "no_partial" && v != "partial" {
+            return Err(AppError::BadRequest("判分策略非法".into()).into());
+        }
+        repos::setting::set(&state.db, "multi_score_strategy", &v).await?;
+    }
+    if let Some(v) = body.allow_query {
+        repos::setting::set(&state.db, "allow_query", if v { "true" } else { "false" }).await?;
+    }
+    if let Some(v) = body.switch_warn_threshold {
+        repos::setting::set(&state.db, "switch_warn_threshold", &v.to_string()).await?;
+    }
+    get_settings(State(state), _admin).await
+}
+
+/// 操作日志查询参数。
+#[derive(Debug, Deserialize)]
+pub struct AuditQuery {
+    /// 页码。
+    #[serde(default = "first_page")]
+    pub page: u64,
+    /// 每页条数。
+    #[serde(default)]
+    pub page_size: u64,
+}
+
+/// 操作日志列表。
+pub async fn audit_logs(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<AuditQuery>,
+) -> ApiResult<potato_types::Page<potato_entity::audit_log::Model>> {
+    let (items, total) = repos::admin::list_audit(&state.db, query.page, query.page_size).await?;
+    Ok(Json(potato_types::ok(potato_types::Page::new(
+        items,
+        total,
+        query.page.max(1),
+        if query.page_size == 0 { 10 } else { query.page_size.min(50) },
+    ))))
+}
+
+/// 题库列表中的单行占位；保留以备扩展。
+#[allow(dead_code)]
+fn _touch(_b: Option<question_bank::Model>) {}

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { adminApi } from '../shared/api';
-import type { PaperDTO, PaperPartDTO, QuestionDTO, OptionDTO, Page as PageType, BankDTO } from '../shared/types';
+import type { PaperDTO, PaperPartDTO, QuestionDTO, OptionDTO, Page as PageType, BankDTO, QuestionType, Difficulty } from '../shared/types';
 import { TYPE_LABEL, DIFF_LABEL } from '../shared/types';
 import { fmtScore } from '../shared/format';
 import { Field, Modal, Pager, Pill, Empty, confirmDialog, toast } from '../shared/ui';
 
-const TYPES = ['radio', 'multiple', 'judge', 'essay'];
-const DIFFS = ['easy', 'medium', 'hard'];
+const TYPES: QuestionType[] = ['radio', 'multiple', 'judge', 'essay'];
+const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
 
 export function PaperPage() {
   const [page, setPage] = useState(1);
@@ -170,7 +170,7 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
               题库 <select value={String(pt.bank_id || '')} onChange={e => update(i, { bank_id: e.target.value || null })}>
                 <option value="">全部题库</option>{banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
-              题型 <select value={pt.type || 'radio'} onChange={e => update(i, { type: e.target.value as any })}>
+              题型 <select value={pt.type || 'radio'} onChange={e => update(i, { type: e.target.value as QuestionType })}>
                 {TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
               </select>
               数量 <input className="w70" type="number" min={0} value={pt.count ?? 1} onChange={e => update(i, { count: Number(e.target.value) })} />
@@ -223,8 +223,8 @@ function QuestionPicker({ mode, currentId, questions, banks, onClose, onConfirm 
 }) {
   const [kw, setKw] = useState('');
   const [bankId, setBankId] = useState('');
-  const [type, setType] = useState('');
-  const [diff, setDiff] = useState('');
+  const [type, setType] = useState<QuestionType | ''>('');
+  const [diff, setDiff] = useState<Difficulty | ''>('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const list = questions.filter(q => {
     if (bankId && String(q.bank_id ?? q.bankId) !== bankId) return false;
@@ -244,8 +244,8 @@ function QuestionPicker({ mode, currentId, questions, banks, onClose, onConfirm 
     <div className="picker-toolbar">
       <input placeholder="搜索题干关键词" value={kw} onChange={e => setKw(e.target.value)} />
       <select value={bankId} onChange={e => setBankId(e.target.value)}><option value="">全部题库</option>{banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-      <select value={type} onChange={e => setType(e.target.value)}><option value="">全部题型</option>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select>
-      <select value={diff} onChange={e => setDiff(e.target.value)}><option value="">全部难度</option>{DIFFS.map(d => <option key={d} value={d}>{DIFF_LABEL[d]}</option>)}</select>
+      <select value={type} onChange={e => setType(e.target.value as QuestionType | '')}><option value="">全部题型</option>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select>
+      <select value={diff} onChange={e => setDiff(e.target.value as Difficulty | '')}><option value="">全部难度</option>{DIFFS.map(d => <option key={d} value={d}>{DIFF_LABEL[d]}</option>)}</select>
     </div>
     <div className="pick-stage">
       {picked.size ? <>
@@ -274,12 +274,12 @@ function QuestionPicker({ mode, currentId, questions, banks, onClose, onConfirm 
 }
 
 function AdhocEditor({ question, onClose, onSave }: { question: QuestionDTO; onClose: () => void; onSave: (q: QuestionDTO) => void }) {
-  const [type, setType] = useState<string>(question.type || 'radio');
+  const [type, setType] = useState<QuestionType>(question.type || 'radio');
   const [score, setScore] = useState(question.score || 10);
   const [stem, setStem] = useState(question.stem || '');
   const [options, setOptions] = useState<OptionDTO[]>((question.options || []).length ? question.options.map(o => ({ ...o })) : [{ k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false }]);
   const [err, setErr] = useState('');
-  function changeType(t: string) {
+  function changeType(t: QuestionType) {
     setType(t);
     if (t === 'judge') setOptions([{ k: 'T', content: '正确', correct: true }, { k: 'F', content: '错误', correct: false }]);
     else if (t === 'essay') setOptions([]);
@@ -294,10 +294,10 @@ function AdhocEditor({ question, onClose, onSave }: { question: QuestionDTO; onC
           if (options.some(o => !o.content.trim())) { setErr('选项内容不能为空'); return; }
           if (!options.some(o => o.correct)) { setErr('请设置正确答案'); return; }
         }
-        onSave({ ...question, type: type as any, score, stem, options: type === 'essay' ? [] : options });
+        onSave({ ...question, type, score, stem, options: type === 'essay' ? [] : options });
       }}>确定</button></>}>
     <div className="form-grid">
-      <Field label="题型"><select value={type} onChange={e => changeType(e.target.value)}>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select></Field>
+      <Field label="题型"><select value={type} onChange={e => changeType(e.target.value as QuestionType)}>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select></Field>
       <Field label="分值"><input type="number" min={1} value={score} onChange={e => setScore(Number(e.target.value))} /></Field>
       <Field label="题干" full><textarea value={stem} onChange={e => setStem(e.target.value)} /></Field>
     </div>

@@ -1,4 +1,4 @@
-//! 迁移执行器：把 Spec §5.2 DDL 翻译为 sea-query 的建表语句。
+//! 迁移执行器：以 sea-query 建表语句定义数据库结构。
 //!
 //! 对外暴露 `Migrator`，`Migrator::up(db, None)` 自动建表，
 //! `Migrator::down(db, None)` 回滚。SQL 使用公共子集，

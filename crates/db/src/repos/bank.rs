@@ -14,7 +14,7 @@ pub async fn list(
     page: u64,
     page_size: u64,
 ) -> AppResult<(Vec<question_bank::Model>, u64)> {
-    // 题库左栏固定每页 8 条（Spec §6.3）。
+    // 题库列表固定每页 8 条。
     let (_, page_size, offset) = pagination(page, page_size, 8, &[8]);
     let total = question_bank::Entity::find().count(db).await.map_err(map_err)?;
     let items = question_bank::Entity::find()

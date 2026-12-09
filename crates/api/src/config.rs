@@ -1,6 +1,7 @@
 //! 运行配置：从文件与环境变量加载，提供默认值。
 
 use figment::providers::{Env, Format, Toml};
+
 use figment::Figment;
 use serde::{Deserialize, Serialize};
 
@@ -157,33 +158,25 @@ pub struct AppConfig {
 
 impl AppConfig {
     /// 从指定路径加载 TOML 配置，并使用环境变量覆盖。
-    /// 环境变量前缀分别为 `MODE` / `DB_DSN` / `REDIS_URL` / `PUBLIC_BASE_URL`。
     pub fn load(path: Option<&str>) -> anyhow::Result<Self> {
-        let mut figment = Figment::from(SerializedDefaults);
+        let mut figment = Figment::from(figment::providers::Serialized::defaults(
+            AppConfig::default(),
+        ));
         if let Some(p) = path {
             figment = figment.merge(Toml::file(p));
         }
-        figment = figment
-            .merge(Env::raw().only(&["MODE", "DB_DSN", "REDIS_URL", "PUBLIC_BASE_URL"]).map(|k| match k {
-                "MODE" => "mode.mode".to_owned(),
-                "DB_DSN" => "database.dsn".to_owned(),
-                "REDIS_URL" => "redis.url".to_owned(),
-                "PUBLIC_BASE_URL" => "server.public_base_url".to_owned(),
-                other => other.to_owned(),
-            }));
+        figment = figment.merge(
+            Env::raw()
+                .only(&["MODE", "DB_DSN", "REDIS_URL", "PUBLIC_BASE_URL"])
+                .map(|k| match k.as_str() {
+                    "MODE" => "mode.mode".into(),
+                    "DB_DSN" => "database.dsn".into(),
+                    "REDIS_URL" => "redis.url".into(),
+                    "PUBLIC_BASE_URL" => "server.public_base_url".into(),
+                    other => other.into(),
+                }),
+        );
         Ok(figment.extract()?)
     }
 }
 
-/// 提供 serde 默认值的内部 provider。
-struct SerializedDefaults;
-
-impl figment::Provider for SerializedDefaults {
-    fn data(&self) -> figment::value::Dict {
-        let value = figment::value::Value::from(serde_json::to_value(AppConfig::default()).unwrap());
-        match value {
-            figment::value::Value::Dict(d) => d,
-            _ => figment::value::Dict::new(),
-        }
-    }
-}

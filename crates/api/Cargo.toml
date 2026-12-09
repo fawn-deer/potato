@@ -11,6 +11,7 @@ potato-db.workspace = true
 potato-store.workspace = true
 potato-jobs.workspace = true
 potato-queue.workspace = true
+sea-orm.workspace = true
 tokio.workspace = true
 axum.workspace = true
 tower.workspace = true

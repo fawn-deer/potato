@@ -11,7 +11,7 @@ use potato_entity::{answer_sheet, exam};
 use potato_jobs::JobContext;
 use potato_queue::ScoreQueue;
 use potato_store::Store;
-use sea_orm::{DatabaseConnection, EntityTrait};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
 use crate::config::AppConfig;
 
@@ -209,12 +209,7 @@ impl JobContext for JobContextImpl {
     }
 
     async fn settle_expired(&self) -> AppResult<u64> {
-        use sea_orm::EntityTrait;
-        let sheets: Vec<answer_sheet::Model> = answer_sheet::Entity::find()
-            .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_IN_PROGRESS))
-            .all(&self.state.db)
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let sheets = repos::sheet::list_in_progress(&self.state.db).await?;
         let mut count = 0;
         for s in sheets {
             if repos::sheet::settle_expired(&self.state.db, &s).await? {

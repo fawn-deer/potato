@@ -1,4 +1,4 @@
-//! sea-orm 数据实体，对应 Spec §5.2 DDL。
+//! sea-orm 数据实体，覆盖管理员、题库、试卷、考试、答卷与配置表。
 //!
 //! 内部主键为自增整数，对外标识（exam / answer_sheet / answer_item 的
 //! `public_id`）为 ULID，由应用层生成与校验。

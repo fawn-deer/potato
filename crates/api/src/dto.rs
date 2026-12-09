@@ -4,6 +4,21 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 通用分页查询参数。
+#[derive(Debug, Deserialize)]
+pub struct PageQuery {
+    /// 页码，从 1 开始。
+    #[serde(default = "first_page")]
+    pub page: u64,
+    /// 每页条数。
+    #[serde(default)]
+    pub page_size: u64,
+}
+
+fn first_page() -> u64 {
+    1
+}
+
 /// 考试状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
