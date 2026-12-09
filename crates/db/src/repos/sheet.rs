@@ -2,7 +2,10 @@
 
 use potato_core::sampling::{FrozenQuestion, sample_paper};
 use potato_core::{AppError, AppResult};
-use potato_entity::{answer_item, answer_sheet, exam, exam_candidate, exam_event};
+use potato_entity::{
+    answer_item, answer_sheet, exam, exam_candidate, exam_event,
+    enums::{EventType, SheetStatus, SubmitType},
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
@@ -10,11 +13,11 @@ use sea_orm::{
 
 use super::{map_err, new_ulid, now_rfc3339, pagination};
 
-pub const SHEET_IN_PROGRESS: &str = "in_progress";
-pub const SHEET_SUBMITTED: &str = "submitted";
-pub const SHEET_PENDING: &str = "pending_grading";
-pub const SHEET_GRADED: &str = "graded";
-pub const SHEET_FAILED: &str = "score_failed";
+pub const SHEET_IN_PROGRESS: SheetStatus = SheetStatus::InProgress;
+pub const SHEET_SUBMITTED: SheetStatus = SheetStatus::Submitted;
+pub const SHEET_PENDING: SheetStatus = SheetStatus::PendingGrading;
+pub const SHEET_GRADED: SheetStatus = SheetStatus::Graded;
+pub const SHEET_FAILED: SheetStatus = SheetStatus::ScoreFailed;
 
 /// 名单导入行（Excel 解析结果）。
 #[derive(Debug, Clone, Default)]
@@ -66,7 +69,7 @@ pub async fn start_or_get_sheet(
         subjective_score_x100: Set(0),
         total_score_x100: Set(0),
         is_pass: Set(None),
-        status: Set(SHEET_IN_PROGRESS.to_owned()),
+        status: Set(SHEET_IN_PROGRESS),
         score_attempts: Set(0),
         score_error: Set(None),
         graded_at: Set(None),
@@ -174,7 +177,7 @@ pub async fn record_event(
 ) -> AppResult<()> {
     let active = exam_event::ActiveModel {
         sheet_id: Set(sheet_id),
-        event_type: Set(event_type.to_owned()),
+        event_type: Set(EventType::parse(event_type)),
         occurred_at: Set(now_rfc3339()),
         detail: Set(detail.map(str::to_owned)),
         ..Default::default()
@@ -205,9 +208,9 @@ pub async fn submit(
         .filter(answer_sheet::Column::Id.eq(sheet_id))
         .filter(answer_sheet::Column::Status.eq(SHEET_IN_PROGRESS))
         .set(answer_sheet::ActiveModel {
-            status: Set(SHEET_SUBMITTED.to_owned()),
+            status: Set(SHEET_SUBMITTED),
             submit_at: Set(Some(now_rfc3339())),
-            submit_type: Set(Some(submit_type.to_owned())),
+            submit_type: Set(Some(SubmitType::parse(submit_type))),
             ..Default::default()
         })
         .exec(db)
@@ -245,9 +248,9 @@ pub async fn settle_expired(
         .filter(answer_sheet::Column::Id.eq(sheet.id))
         .filter(answer_sheet::Column::Status.eq(SHEET_IN_PROGRESS))
         .set(answer_sheet::ActiveModel {
-            status: Set(SHEET_SUBMITTED.to_owned()),
+            status: Set(SHEET_SUBMITTED),
             submit_at: Set(Some(now_rfc3339())),
-            submit_type: Set(Some("timeout".to_owned())),
+            submit_type: Set(Some(SubmitType::Timeout)),
             ..Default::default()
         })
         .exec(db)
@@ -347,9 +350,9 @@ pub async fn score_sheet(
             let mut active: answer_sheet::ActiveModel = sheet.into();
             active.objective_score_x100 = Set(objective);
             active.status = Set(if has_subjective {
-                SHEET_PENDING.to_owned()
+                SHEET_PENDING
             } else {
-                SHEET_GRADED.to_owned()
+                SHEET_GRADED
             });
             if !has_subjective {
                 // 总分 = 客观分；及格判定需要 pass_score
@@ -373,7 +376,7 @@ pub async fn score_sheet(
             active.score_attempts = Set(attempts);
             active.score_error = Set(Some(e.to_string()));
             if attempts >= 3 {
-                active.status = Set(SHEET_FAILED.to_owned());
+                active.status = Set(SHEET_FAILED);
             }
             active.update(db).await.map_err(map_err)?;
         }
@@ -424,35 +427,6 @@ pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) ->
 }
 
 // ---- 阅卷 ----
-
-/// 答卷状态，用于阅卷与成绩列表。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SheetStatus {
-    /// 作答中。
-    InProgress,
-    /// 已交卷。
-    Submitted,
-    /// 待阅卷。
-    PendingGrading,
-    /// 已出分。
-    Graded,
-    /// 判分异常。
-    ScoreFailed,
-}
-
-impl SheetStatus {
-    /// 由数据库状态字符串转换。
-    pub fn parse(s: &str) -> Self {
-        match s {
-            "submitted" => SheetStatus::Submitted,
-            "pending_grading" => SheetStatus::PendingGrading,
-            "graded" => SheetStatus::Graded,
-            "score_failed" => SheetStatus::ScoreFailed,
-            _ => SheetStatus::InProgress,
-        }
-    }
-}
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingPersonRow {
@@ -512,7 +486,7 @@ pub async fn grading_by_person(
     }
     for r in &mut rows {
         r.submit_at = r.sheet.submit_at.clone();
-        r.status = SheetStatus::parse(&r.sheet.status);
+        r.status = r.sheet.status;
     }
     let summary = grading_summary(db, exam_id).await?;
     let total = rows.len() as u64;
@@ -715,7 +689,7 @@ async fn finalize_manual_grading(db: &DatabaseConnection, sheet_id: i32) -> AppR
     let mut active: answer_sheet::ActiveModel = sheet.into();
     active.subjective_score_x100 = Set(subjective);
     active.total_score_x100 = Set(total);
-    active.status = Set(SHEET_GRADED.to_owned());
+    active.status = Set(SHEET_GRADED);
     active.graded_at = Set(Some(now_rfc3339()));
     if let Some(e) = &exam {
         active.is_pass = Set(Some(if total >= e.pass_score_x100 { 1 } else { 0 }));
@@ -731,7 +705,7 @@ async fn finalize_manual_grading(db: &DatabaseConnection, sheet_id: i32) -> AppR
         .await
         .map_err(map_err)?;
     if remaining == 0 {
-        super::exam::set_status(db, eid, potato_core::rules::ExamStatus::Graded as i32).await?;
+        super::exam::set_status(db, eid, potato_entity::enums::ExamStatus::Graded).await?;
     }
     Ok(())
 }

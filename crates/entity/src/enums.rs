@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// 记录启用状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(from = "i32", into = "i32")]
 #[sea_orm(rs_type = "i32", db_type = "Integer")]
 pub enum RecordStatus {
     /// 停用。
@@ -15,6 +16,18 @@ pub enum RecordStatus {
     /// 启用。
     #[sea_orm(num_value = 1)]
     Enabled = 1,
+}
+
+impl From<i32> for RecordStatus {
+    fn from(code: i32) -> Self {
+        RecordStatus::from_code(code)
+    }
+}
+
+impl From<RecordStatus> for i32 {
+    fn from(value: RecordStatus) -> Self {
+        value.code()
+    }
 }
 
 impl RecordStatus {
@@ -30,6 +43,7 @@ impl RecordStatus {
 
 /// 考试状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(from = "i32", into = "i32")]
 #[sea_orm(rs_type = "i32", db_type = "Integer")]
 pub enum ExamStatus {
     /// 草稿。
@@ -52,6 +66,18 @@ pub enum ExamStatus {
     Graded = 5,
 }
 
+impl From<i32> for ExamStatus {
+    fn from(code: i32) -> Self {
+        ExamStatus::from_code(code)
+    }
+}
+
+impl From<ExamStatus> for i32 {
+    fn from(value: ExamStatus) -> Self {
+        value.code()
+    }
+}
+
 impl ExamStatus {
     /// 整数取值。
     pub fn code(self) -> i32 {
@@ -72,6 +98,7 @@ impl ExamStatus {
 
 /// 题目类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum QuestionType {
     /// 单选题。
@@ -111,6 +138,7 @@ impl QuestionType {
 
 /// 题目难度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum Difficulty {
     /// 简单。
@@ -145,6 +173,7 @@ impl Difficulty {
 
 /// 组卷条目类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum PartKind {
     /// 固定题。
@@ -179,6 +208,7 @@ impl PartKind {
 
 /// 答卷状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum SheetStatus {
     /// 作答中。
@@ -223,6 +253,7 @@ impl SheetStatus {
 
 /// 交卷方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum SubmitType {
     /// 考生主动交卷。
@@ -241,10 +272,15 @@ impl SubmitType {
             SubmitType::Timeout => "timeout",
         }
     }
+    /// 由字符串转换，未知取值视为主动交卷。
+    pub fn parse(s: &str) -> Self {
+        if s == "timeout" { SubmitType::Timeout } else { SubmitType::Manual }
+    }
 }
 
 /// 多选判分策略。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum MultiScoreStrategy {
     /// 少选和错选均不得分。
@@ -267,6 +303,7 @@ impl MultiScoreStrategy {
 
 /// 考试行为事件类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum EventType {
     /// 进入考试。
@@ -311,6 +348,7 @@ impl EventType {
 
 /// 后台操作类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::None)")]
 pub enum AuditAction {
     /// 登录。

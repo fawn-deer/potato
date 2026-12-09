@@ -133,11 +133,13 @@ impl AppState {
     }
 
     /// 当前考试的多选判分策略字符串。
-    pub async fn multi_strategy(&self, exam_model: &exam::Model) -> String {
+    pub async fn multi_strategy(&self, exam_model: &exam::Model) -> potato_entity::enums::MultiScoreStrategy {
         exam_model
             .multi_score_strategy
-            .clone()
-            .unwrap_or_else(|| self.config.exam.multi_score_strategy_default.as_str().to_owned())
+            .unwrap_or(match self.config.exam.multi_score_strategy_default {
+            potato_core::sampling::MultiScoreStrategy::Partial => potato_entity::enums::MultiScoreStrategy::Partial,
+            _ => potato_entity::enums::MultiScoreStrategy::NoPartial,
+        })
     }
 
     /// 当前考试是否允许考生查分。
@@ -233,7 +235,7 @@ impl JobContext for JobContextImpl {
                 .await
                 .map_err(|e| AppError::Internal(e.to_string()))?;
             let Some(e) = exam_model else { continue };
-            let strategy = self.state.multi_strategy(&e).await;
+            let strategy = self.state.multi_strategy(&e).await.as_str().to_owned();
             repos::sheet::score_sheet(&self.state.db, s.id, &strategy).await?;
             self.state.clear_score_pending(s.id).await?;
             count += 1;

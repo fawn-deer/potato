@@ -20,7 +20,7 @@ impl<T> ApiEnvelope<T> {
     }
 }
 
-/// 自由函数入口（契约 §2.7 指定形态，api agent 按此调用）
+/// 构造成功响应信封。
 pub fn ok<T>(data: T) -> ApiEnvelope<T> {
     ApiEnvelope::ok(data)
 }

@@ -5,6 +5,7 @@ use axum::Json;
 use serde::Deserialize;
 use potato_core::{AppError, AppResult};
 use potato_db::repos;
+use potato_entity::enums::{Difficulty, QuestionType};
 use potato_entity::question_bank;
 
 use crate::dto::{
@@ -25,12 +26,12 @@ pub struct QuestionQuery {
     /// 题库 ID。
     #[serde(default)]
     pub bank_id: Option<i32>,
-    /// 题型字符串。
+    /// 题型。
     #[serde(default)]
-    pub qtype: Option<String>,
-    /// 难度字符串。
+    pub qtype: Option<QuestionType>,
+    /// 难度。
     #[serde(default)]
-    pub difficulty: Option<String>,
+    pub difficulty: Option<Difficulty>,
     /// 关键词。
     #[serde(default)]
     pub kw: Option<String>,
@@ -54,7 +55,7 @@ pub async fn login(
     let admin = repos::admin::get_admin_by_username(&state.db, &body.username)
         .await?
         .ok_or_else(|| AppError::Unauthorized)?;
-    if admin.status != 1 {
+    if admin.status != potato_entity::enums::RecordStatus::Enabled {
         return Err(AppError::Forbidden.into());
     }
     verify_password(&body.password, &admin.password_hash)?;
@@ -123,7 +124,7 @@ pub async fn list_banks(
             id: b.id,
             name: b.name,
             description: b.description,
-            status: b.status,
+            status: crate::dto::AdminStatusDto::from(b.status.code()),
             question_count: repos::bank::question_count(&state.db, b.id).await?,
         });
     }
@@ -145,7 +146,7 @@ pub struct BankDto {
     /// 题库说明。
     pub description: Option<String>,
     /// 启用状态。
-    pub status: i32,
+    pub status: crate::dto::AdminStatusDto,
     /// 题目数量。
     pub question_count: u64,
 }
@@ -207,8 +208,8 @@ pub async fn list_questions(
 pub struct QuestionRequest {
     /// 题库 ID。
     pub bank_id: i32,
-    /// 题型字符串。
-    pub qtype: String,
+    /// 题型。
+    pub qtype: QuestionType,
     /// 题干。
     pub stem: String,
     /// 分值，单位百分之一分。
@@ -216,8 +217,8 @@ pub struct QuestionRequest {
     /// 解析。
     #[serde(default)]
     pub analysis: Option<String>,
-    /// 难度字符串。
-    pub difficulty: String,
+    /// 难度。
+    pub difficulty: Difficulty,
     /// 选项列表。
     #[serde(default)]
     pub options: Vec<OptionRequest>,
@@ -300,7 +301,7 @@ pub async fn list_admins(
             .map(|a| AdminDto {
                 id: a.id,
                 username: a.username,
-                status: a.status,
+                status: crate::dto::AdminStatusDto::from(a.status.code()),
             })
             .collect(),
     )
@@ -314,7 +315,7 @@ pub struct AdminDto {
     /// 登录账号。
     pub username: String,
     /// 启用状态。
-    pub status: i32,
+    pub status: crate::dto::AdminStatusDto,
 }
 
 /// 新建管理员。
@@ -339,7 +340,7 @@ pub async fn update_admin(
         Some(pw) => Some(hash_password(pw)?),
         None => None,
     };
-    let a = repos::admin::update_admin(&state.db, id, Some(body.status), hash.as_deref()).await?;
+    let a = repos::admin::update_admin(&state.db, id, Some(potato_entity::enums::RecordStatus::from_code(body.status.code())), hash.as_deref()).await?;
     into_json(IdDto { id: a.id })
 }
 

@@ -23,10 +23,10 @@ pub struct QuestionWithOptions {
 pub struct QuestionFilter {
     /// 所属题库自增 ID。
     pub bank_id: Option<i32>,
-    /// 题目类型字符串。
-    pub qtype: Option<String>,
-    /// 难度字符串。
-    pub difficulty: Option<String>,
+    /// 题目类型。
+    pub qtype: Option<QuestionType>,
+    /// 难度。
+    pub difficulty: Option<Difficulty>,
     /// 搜索关键词。
     pub kw: Option<String>,
 }
@@ -42,10 +42,10 @@ pub async fn list(
     if let Some(bank_id) = filter.bank_id {
         q = q.filter(question::Column::BankId.eq(bank_id));
     }
-    if let Some(t) = filter.qtype.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(t) = filter.qtype {
         q = q.filter(question::Column::Type.eq(t));
     }
-    if let Some(d) = filter.difficulty.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(d) = filter.difficulty {
         q = q.filter(question::Column::Difficulty.eq(d));
     }
     if let Some(kw) = filter.kw.as_deref().filter(|s| !s.is_empty()) {
@@ -147,7 +147,7 @@ fn validate_question(new: &NewQuestion) -> AppResult<()> {
     if new.score_x100 <= 0 {
         return Err(AppError::BadRequest("分值必须大于 0".into()));
     }
-    if new.qtype != "essay" && new.options.is_empty() {
+    if new.qtype != potato_entity::enums::QuestionType::Essay && new.options.is_empty() {
         return Err(AppError::BadRequest("客观题必须提供选项".into()));
     }
     Ok(())

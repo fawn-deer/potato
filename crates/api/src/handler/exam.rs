@@ -44,7 +44,7 @@ pub async fn entry(
         duration_minutes: exam.duration_minutes,
         pass_score_x100: exam.pass_score_x100,
         stat: &stat,
-        multi_score_strategy: &strategy,
+        multi_score_strategy: strategy.as_str(),
         allow_query: allow,
         extra_notice: exam.notice.as_deref().unwrap_or(""),
     };
@@ -74,7 +74,7 @@ pub async fn login(
     Json(body): Json<ExamLoginRequest>,
 ) -> ApiResult<ExamLoginDto> {
     let exam = find_exam_by_ulid(&state, &body.public_id).await?;
-    if exam.status == ExamStatus::Draft as i32 || exam.status == ExamStatus::Ended as i32 {
+    if exam.status == potato_entity::enums::ExamStatus::Draft || exam.status == potato_entity::enums::ExamStatus::Ended {
         return Err(AppError::Conflict("本场考试未开放或已结束".into()).into());
     }
     let earliest = repos::parse_rfc3339(&exam.earliest_enter_at)?;
@@ -83,7 +83,7 @@ pub async fn login(
 
     let candidate = repos::exam::find_candidate(&state.db, exam.id, &body.account)
         .await?
-        .filter(|c| c.status == 1)
+        .filter(|c| c.status == potato_entity::enums::RecordStatus::Enabled)
         .ok_or_else(|| AppError::NotFound("考生不在本场名单".into()))?;
     crate::handler::admin::general::verify_password(&body.password, &exam.unified_password_hash)?;
 
@@ -134,7 +134,7 @@ pub async fn session(
         session_name: exam.session_name,
         attempt_id: sheet.public_id,
         remaining_seconds: left,
-        status: sheet.status,
+        status: crate::dto::SheetStatusDto::parse(sheet.status.as_str()),
         answers,
     })
 }
@@ -211,7 +211,7 @@ pub async fn record_event(
     if sheet.candidate_id != session.candidate_id || sheet.exam_id != session.exam_id {
         return Err(AppError::NotFound("答卷不存在".into()).into());
     }
-    repos::sheet::record_event(&state.db, sheet.id, &body.event_type, body.detail.as_deref()).await?;
+    repos::sheet::record_event(&state.db, sheet.id, body.event_type.as_str(), body.detail.as_deref()).await?;
     Ok(Json(potato_types::ApiEnvelope::ok_empty()))
 }
 
@@ -258,7 +258,7 @@ pub async fn result(
         .unwrap_or_else(|| (now() - started).num_seconds());
     let switches = repos::sheet::switch_count(&state.db, sheet.id).await?;
     let allow = state.allow_query().await;
-    let status = crate::dto::SheetStatusDto::parse(&sheet.status);
+    let status = crate::dto::SheetStatusDto::parse(sheet.status.as_str());
 
     let (total, objective, subjective, is_pass, message) = if !allow {
         (
@@ -309,11 +309,10 @@ pub async fn result(
         started_at: sheet.started_at,
         submit_at: sheet.submit_at,
         duration_seconds,
-        submit_type: crate::dto::SubmitTypeDto::parse(sheet.submit_type.as_deref()),
+        submit_type: sheet.submit_type.and_then(|t| crate::dto::SubmitTypeDto::parse(Some(t.as_str()))),
         switches,
         allow_query: allow,
         message,
     })
 }
 
-use potato_core::rules::ExamStatus;

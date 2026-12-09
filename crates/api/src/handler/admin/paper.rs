@@ -133,7 +133,11 @@ pub async fn check_paper(
     into_json(CheckDto {
         valid: result.is_ok(),
         reason: result.err().map(|e| e.message()),
-        counts: stat.counts,
+        counts: stat
+            .counts
+            .into_iter()
+            .map(|(k, v)| (k.as_str().to_owned(), v))
+            .collect(),
         total_score_x100: stat.total_score_x100,
         total_count: stat.total_count,
     })

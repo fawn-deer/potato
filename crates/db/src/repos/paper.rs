@@ -341,10 +341,10 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
                     q = q.filter(question::Column::BankId.eq(bid));
                 }
                 if let Some(t) = part.question_type {
-                    q = q.filter(question::Column::Type.eq(to_entity_question_type(t)));
+                    q = q.filter(question::Column::Type.eq(t));
                 }
                 if let Some(d) = part.difficulty {
-                    q = q.filter(question::Column::Difficulty.eq(to_entity_difficulty(d)));
+                    q = q.filter(question::Column::Difficulty.eq(d));
                 }
                 let candidates = q
                     .order_by_asc(question::Column::Id)
@@ -452,13 +452,13 @@ fn parse_adhoc(snapshot: &str, score: i64) -> AppResult<FrozenQuestion> {
         } else {
             adhoc.public_id
         },
-        qtype: QuestionType::parse(&adhoc.qtype),
+        qtype: QuestionType::from(adhoc.qtype.as_str()),
         stem: adhoc.stem,
         options,
         answer: adhoc.answer,
         analysis: adhoc.analysis,
         score_x100: score,
-        difficulty: Difficulty::parse(&adhoc.difficulty),
+        difficulty: Difficulty::from(adhoc.difficulty.as_str()),
     })
 }
 

@@ -61,7 +61,7 @@ pub async fn list_exams(
             latest_enter_at: e.latest_enter_at,
             duration_minutes: e.duration_minutes,
             pass_score_x100: e.pass_score_x100,
-            status: crate::dto::ExamStatusDto::from_code(e.status),
+            status: crate::dto::ExamStatusDto::from_code(e.status.code()),
             roster_count: roster,
             submitted_count: submitted,
             pending_count: pending,
@@ -125,7 +125,7 @@ pub async fn create_exam(
         notice: body.notice,
         pass_score_x100: body.pass_score_x100,
         unified_password_hash: password_hash,
-        multi_score_strategy: body.multi_score_strategy,
+        multi_score_strategy: if body.multi_score_strategy == crate::dto::MultiStrategyDto::Inherit { None } else { Some(body.multi_score_strategy.into()) },
     };
     let exam = repos::exam::create(&state.db, new).await?;
     into_json(IdDto { id: exam.id })
@@ -160,7 +160,11 @@ pub async fn update_exam(
         notice: Some(body.notice),
         pass_score_x100: Some(body.pass_score_x100),
         unified_password_hash: None,
-        multi_score_strategy: Some(body.multi_score_strategy),
+        multi_score_strategy: Some(if body.multi_score_strategy == crate::dto::MultiStrategyDto::Inherit {
+            None
+        } else {
+            Some(body.multi_score_strategy.into())
+        }),
     };
     if let Some(pw) = body.unified_password.as_deref().filter(|s| !s.is_empty()) {
         patch.unified_password_hash = Some(crate::handler::admin::general::hash_password(pw)?);
@@ -229,7 +233,7 @@ fn write_audit(state: &AppState, admin: &AdminSession, action: &str, target: &st
         let _ = repos::admin::insert_audit(
             &db,
             &operator,
-            &action,
+            potato_entity::enums::AuditAction::parse(&action),
             Some(&target),
             None,
             None,
@@ -550,7 +554,7 @@ pub async fn rescore_sheet(
         .ok_or_else(|| AppError::NotFound("考试不存在".into()))?;
     repos::sheet::reset_for_rescore(&state.db, sheet.id).await?;
     let strategy = state.multi_strategy(&exam).await;
-    repos::sheet::score_sheet(&state.db, sheet.id, &strategy).await?;
+    repos::sheet::score_sheet(&state.db, sheet.id, strategy.as_str()).await?;
     into_json(serde_json::json!({ "rescore": true }))
 }
 

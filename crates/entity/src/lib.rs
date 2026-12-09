@@ -17,3 +17,6 @@ pub mod paper_part;
 pub mod question;
 pub mod question_bank;
 pub mod question_option;
+
+#[cfg(test)]
+mod tests;

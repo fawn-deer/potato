@@ -13,21 +13,21 @@ use crate::state::AppState;
 #[derive(Debug, serde::Serialize)]
 pub struct HealthDto {
     /// 服务状态字符串。
-    pub status: String,
+    pub status: crate::dto::HealthStatusDto,
 }
 
 /// 存活探针。
 pub async fn healthz() -> ApiResult<HealthDto> {
     into_json(HealthDto {
-        status: "ok".to_owned(),
+        status: crate::dto::HealthStatusDto::Ok,
     })
 }
 
 /// 就绪探针：检查数据库连通性。
 pub async fn readyz(State(state): State<AppState>) -> ApiResult<HealthDto> {
-    potato_db::repos::check_connection(&state.db).await?;
+    potato_db::repos::check_connection(&state.db).await.map_err(|e| crate::error::ApiError::from(e))?;
     into_json(HealthDto {
-        status: "ok".to_owned(),
+        status: crate::dto::HealthStatusDto::Ok,
     })
 }
 

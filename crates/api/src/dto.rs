@@ -143,6 +143,13 @@ impl From<i32> for AdminStatusDto {
     }
 }
 
+impl AdminStatusDto {
+    /// 整数取值。
+    pub fn code(self) -> i32 {
+        i32::from(self)
+    }
+}
+
 impl From<AdminStatusDto> for i32 {
     fn from(value: AdminStatusDto) -> Self {
         match value {
@@ -169,6 +176,22 @@ pub enum MultiStrategyDto {
     NoPartial,
     /// 少选且无错选得一半分值。
     Partial,
+}
+
+impl Default for MultiStrategyDto {
+    fn default() -> Self {
+        MultiStrategyDto::Inherit
+    }
+}
+
+impl From<MultiStrategyDto> for potato_entity::enums::MultiScoreStrategy {
+    fn from(v: MultiStrategyDto) -> Self {
+        match v {
+            MultiStrategyDto::Inherit => potato_entity::enums::MultiScoreStrategy::NoPartial,
+            MultiStrategyDto::NoPartial => potato_entity::enums::MultiScoreStrategy::NoPartial,
+            MultiStrategyDto::Partial => potato_entity::enums::MultiScoreStrategy::Partial,
+        }
+    }
 }
 
 impl MultiStrategyDto {
@@ -198,6 +221,19 @@ pub enum EventTypeDto {
     Resume,
 }
 
+impl EventTypeDto {
+    /// 字符串取值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventTypeDto::Enter => "enter",
+            EventTypeDto::SwitchScreen => "switch_screen",
+            EventTypeDto::ExitFullscreen => "exit_fullscreen",
+            EventTypeDto::Submit => "submit",
+            EventTypeDto::Resume => "resume",
+        }
+    }
+}
+
 /// 健康检查状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,6 +242,16 @@ pub enum HealthStatusDto {
     Ok,
     /// 异常。
     Error,
+}
+
+impl HealthStatusDto {
+    /// 字符串取值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HealthStatusDto::Ok => "ok",
+            HealthStatusDto::Error => "error",
+        }
+    }
 }
 
 /// 管理端登录请求。
@@ -394,12 +440,12 @@ pub struct PartRequest {
     /// 随机规则题库 ID。
     #[serde(default)]
     pub bank_id: Option<i32>,
-    /// 随机规则题型字符串。
+    /// 随机规则题型。
     #[serde(default)]
-    pub question_type: Option<String>,
-    /// 随机规则难度字符串。
+    pub question_type: Option<potato_core::sampling::QuestionType>,
+    /// 随机规则难度。
     #[serde(default)]
-    pub difficulty: Option<String>,
+    pub difficulty: Option<potato_core::sampling::Difficulty>,
     /// 随机规则抽取数量。
     #[serde(default)]
     pub count: Option<i64>,
@@ -489,8 +535,8 @@ pub struct ExamSessionDto {
     pub attempt_id: String,
     /// 剩余秒数。
     pub remaining_seconds: i64,
-    /// 答卷状态字符串。
-    pub status: String,
+    /// 答卷状态。
+    pub status: SheetStatusDto,
     /// 已保存的逐题作答，键为题目对外标识。
     pub answers: std::collections::HashMap<String, serde_json::Value>,
 }
@@ -525,9 +571,9 @@ pub struct AnswerSavedDto {
 /// 行为事件请求。
 #[derive(Debug, Deserialize)]
 pub struct EventRequest {
-    /// 事件类型字符串。
+    /// 事件类型。
     #[serde(rename = "type")]
-    pub event_type: String,
+    pub event_type: EventTypeDto,
     /// 事件补充信息。
     #[serde(default)]
     pub detail: Option<String>,

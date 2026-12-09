@@ -109,7 +109,7 @@ fn spawn_score_worker(state: AppState) {
                     .await
                     .map_err(|e| potato_core::AppError::Internal(e.to_string()))?;
                 let Some(exam) = exam else { return Ok(()) };
-                let strategy = state.multi_strategy(&exam).await;
+                let strategy = state.multi_strategy(&exam).await.as_str().to_owned();
                 potato_db::repos::sheet::score_sheet(&state.db, sheet.id, &strategy).await?;
                 state.clear_score_pending(sheet.id).await?;
                 Ok(())
