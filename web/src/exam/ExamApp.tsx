@@ -193,7 +193,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             <button className="btn btn-block" onClick={doLogin}>登录并进入考试</button>
             {err && <div className="err-line show">{err}</div>}
             <p className="muted" style={{ fontSize: 12, marginTop: 14, lineHeight: 1.7 }}>
-              须知：{noticeItems[0] || '进入后请先阅读考试须知'}。账号只在本场有效，登录页不展示本场名单。
+              须知：{noticeItems[0] || '进入后请先阅读考试须知'}。账号只在本场有效，请勿与他人共用账号。
             </p>
           </div>}
           {step === 'notice' && <div>

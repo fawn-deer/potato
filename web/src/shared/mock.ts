@@ -273,6 +273,7 @@ function seed(): DBShape {
 }
 
 let DB: DBShape = load();
+save();
 function load(): DBShape {
   try {
     const raw = localStorage.getItem(LS_KEY);

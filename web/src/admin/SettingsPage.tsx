@@ -40,7 +40,7 @@ export function SettingsPage() {
           <Field label="数据库"><input value="SQLite · data/exam.db" disabled /></Field>
           <Field label="运行模式"><input value="standalone" disabled /></Field>
         </div>
-        <div style={{ marginTop: 16 }}><button className="btn" onClick={() => {
+        <div style={{ marginTop: 16 }}><button className="btn" id="setSave" onClick={() => {
           const getName = (document.getElementById('setName') as HTMLInputElement)?.value;
           const getPass = (document.getElementById('setPass') as HTMLInputElement)?.value;
           const getMulti = (document.getElementById('setMulti') as HTMLSelectElement)?.value;
