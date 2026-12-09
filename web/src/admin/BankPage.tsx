@@ -1,12 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import {
+  Alert, Button, Card, Checkbox, Col, Form, Input, InputNumber, Pagination, Popconfirm, Radio, Row,
+  Select, Space, Table, Typography, Upload, type TableColumnsType,
+} from 'antd';
+import {
+  DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, SearchOutlined, UploadOutlined,
+} from '@ant-design/icons';
 import { adminApi, downloadBlob, downloadCsv } from '../shared/api';
 import type { BankDTO, QuestionDTO, Page as PageType, OptionDTO, QuestionType, Difficulty } from '../shared/types';
 import { TYPE_LABEL, DIFF_LABEL } from '../shared/types';
 import { fmtScore } from '../shared/format';
-import { Field, Modal, Pager, Pill, Empty, confirmDialog, toast } from '../shared/ui';
+import { Modal, Pager, Pill, Empty, toast } from '../shared/ui';
 
 const TYPES: QuestionType[] = ['radio', 'multiple', 'judge', 'essay'];
 const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
+
+const { Text, Title } = Typography;
+const MONO = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' } as const;
+
+const diffTone = (d: Difficulty): 'ok' | 'warn' | 'bad' => d === 'easy' ? 'ok' : d === 'medium' ? 'warn' : 'bad';
 
 export function BankPage() {
   const [banks, setBanks] = useState<PageType<BankDTO>>({ items: [], total: 0, page: 1, page_size: 8 });
@@ -19,7 +31,6 @@ export function BankPage() {
   const [questions, setQuestions] = useState<PageType<QuestionDTO>>({ items: [], total: 0, page: 1, page_size: 10 });
   const [modal, setModal] = useState<{ kind: 'bank' | 'question'; id?: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const importRef = useRef<HTMLInputElement>(null);
 
   const refresh = () => setReloadKey(k => k + 1);
   useEffect(() => {
@@ -36,6 +47,11 @@ export function BankPage() {
 
   const currentBank = banks.items.find(b => String(b.id) === bankId);
   const act = (p: Promise<any>, msg: string) => p.then(() => { toast(msg); refresh(); }).catch((e: any) => toast(e.message || '操作失败'));
+
+  function selectBank(id: string) {
+    setBankId(id);
+    setQPage(1);
+  }
 
   function importQuestions(file: File) {
     adminApi.importQuestions(bankId, file).run()
@@ -60,87 +76,138 @@ export function BankPage() {
     toast('已导出 ' + questions.items.length + ' 道题');
   }
 
+  const bankColumns: TableColumnsType<BankDTO> = [
+    { title: '题库', dataIndex: 'name', ellipsis: true },
+    { title: '题数', dataIndex: 'question_count', width: 64, align: 'right', render: (n?: number) => <Text type="secondary">{n ?? 0}</Text> },
+  ];
+
+  const questionColumns: TableColumnsType<QuestionDTO> = [
+    { title: 'ID', dataIndex: 'id', width: 120, ellipsis: true, render: (id: QuestionDTO['id']) => <span style={MONO}>{String(id)}</span> },
+    { title: '题型', dataIndex: 'type', width: 90, render: (t: QuestionType) => <Pill tone="info">{TYPE_LABEL[t]}</Pill> },
+    { title: '题干', dataIndex: 'stem' },
+    { title: '分值', dataIndex: 'score', width: 72, render: (s: number) => <span style={MONO}>{fmtScore(s)}</span> },
+    { title: '难度', dataIndex: 'difficulty', width: 84, render: (d: Difficulty) => <Pill tone={diffTone(d)}>{DIFF_LABEL[d] || d}</Pill> },
+    {
+      title: '操作', width: 120, render: (_: unknown, q: QuestionDTO) => (
+        <Space size={0}>
+          <Button type="link" size="small" onClick={() => setModal({ kind: 'question', id: String(q.id) })}>编辑</Button>
+          <Popconfirm
+            title="删除题目"
+            description="删除后已组卷的试卷会提示题目缺失，确认删除？"
+            okText="删除" okButtonProps={{ danger: true }} cancelText="取消"
+            onConfirm={() => act(adminApi.deleteQuestion(q.id).run(), '题目已删除')}
+          >
+            <Button type="link" size="small" danger>删除</Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
   return (
     <>
-      <div className="page-head">
-        <div><h1>题库</h1><p>共 {banks.total} 个题库 · {questions.total} 道当前题目</p></div>
-      </div>
-      <div className="bank-layout">
-        <div className="bank-side">
-          <div className="bank-side-head">
-            <span>题库（{banks.total}）</span>
-            <div className="bank-ops">
-              <button className="icon-btn primary" title="新建题库" onClick={() => setModal({ kind: 'bank' })}>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M8 3v10M3 8h10" /></svg>
-              </button>
-              <button className="icon-btn" title="重命名题库" disabled={!currentBank} onClick={() => setModal({ kind: 'bank', id: String(bankId) })}>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M10.5 2.5l3 3L6 13H3v-3l7.5-7.5z" /></svg>
-              </button>
-              <button className="icon-btn danger" title="删除题库" disabled={!currentBank} onClick={() => {
-                if (!currentBank) return;
-                if ((currentBank.question_count ?? 0) > 0) { toast(`题库下还有 ${currentBank.question_count} 道题，不能删除`); return; }
-                confirmDialog('删除题库', `确认删除空题库「${currentBank.name}」？`, () => act(adminApi.deleteBank(currentBank.id).run(), '题库已删除'));
-              }}>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"><path d="M2.8 4.5h10.4M6.3 4.5V3.2c0-.5.4-.9.9-.9h1.6c.5 0 .9.4.9.9v1.3M4.3 4.5l.7 8.3c.05.6.55 1.1 1.15 1.1h3.7c.6 0 1.1-.5 1.15-1.1l.7-8.3" /></svg>
-              </button>
-            </div>
-          </div>
-          <div className="bank-list">
-            {banks.items.map(b => (
-              <button key={b.id} className={'bank-item' + (String(b.id) === bankId ? ' active' : '')}
-                onClick={() => { setBankId(String(b.id)); setQPage(1); }}>
-                <span className="bname">{b.name}</span><span className="cnt">{b.question_count ?? 0}</span>
-              </button>
-            ))}
-            {!banks.items.length && <Empty>还没有题库</Empty>}
-          </div>
-          <div className="bank-pager">
-            <button disabled={bPage <= 1} onClick={() => setBPage(bPage - 1)}>‹</button>
-            <span>{bPage} / {Math.max(1, Math.ceil(banks.total / 8))} 页 · 共 {banks.total}</span>
-            <button disabled={bPage >= Math.ceil(banks.total / 8)} onClick={() => setBPage(bPage + 1)}>›</button>
-          </div>
-        </div>
-        <div className="panel" style={{ margin: 0 }}>
-          <div className="panel-head">
-            <div><b>{currentBank?.name || '请选择题库'}</b> <span className="muted" style={{ fontSize: 12.5 }}>{currentBank?.description || currentBank?.desc || ''}</span></div>
-            <div className="actions">
-              <input ref={importRef} type="file" accept=".xlsx" style={{ display: 'none' }}
-                onChange={e => { const f = e.target.files?.[0]; if (f) importQuestions(f); e.target.value = ''; }} />
-              <button className="btn sm sec" disabled={!bankId} onClick={() => importRef.current?.click()}>导入 Excel</button>
-              <button className="btn sm sec" onClick={downloadTemplate}>下载模板</button>
-              <button className="btn sm sec" onClick={exportCsv}>导出题库</button>
-              <button className="btn sm" onClick={() => setModal({ kind: 'question' })}>新增题目</button>
-            </div>
-          </div>
-          <div className="toolbar">
-            <input placeholder="搜索本库题干" value={kw} onChange={e => { setKw(e.target.value); setQPage(1); }} style={{ width: 220 }} />
-            <select value={type} onChange={e => { setType(e.target.value as QuestionType | ''); setQPage(1); }}>
-              <option value="">全部题型</option>
-              {TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
-            </select>
-            <span className="muted" style={{ fontSize: 12.5 }}>筛选后 {questions.total} 道</span>
-          </div>
-          <table>
-            <thead><tr><th>ID</th><th>题型</th><th>题干</th><th>分值</th><th>难度</th><th>操作</th></tr></thead>
-            <tbody>
-              {questions.items.map(q => <tr key={q.id}>
-                <td className="mono">{q.id}</td>
-                <td><Pill tone="info">{TYPE_LABEL[q.type]}</Pill></td>
-                <td>{q.stem}</td>
-                <td className="mono">{fmtScore(q.score)}</td>
-                <td>{DIFF_LABEL[q.difficulty] || q.difficulty}</td>
-                <td><div className="row-actions">
-                  <button className="link" onClick={() => setModal({ kind: 'question', id: String(q.id) })}>编辑</button>
-                  <button className="link danger" onClick={() => confirmDialog('删除题目', '删除后已组卷的试卷会提示题目缺失，确认删除？', () => act(adminApi.deleteQuestion(q.id).run(), '题目已删除'))}>删除</button>
-                </div></td>
-              </tr>)}
-              {!questions.items.length && <tr><td colSpan={6}><Empty>该题库还没有题目</Empty></td></tr>}
-            </tbody>
-          </table>
-          <Pager total={questions.total} page={qPage} size={qSize}
-            onPage={setQPage} onSize={s => { setQSize(s); setQPage(1); }} />
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
+        <div>
+          <Title level={4} style={{ margin: 0 }}>题库</Title>
+          <Text type="secondary">共 {banks.total} 个题库 · {questions.total} 道当前题目</Text>
         </div>
       </div>
+
+      <Row gutter={16}>
+        <Col xs={24} lg={8} xl={7}>
+          <Card
+            size="small"
+            title={`题库（${banks.total}）`}
+            extra={
+              <Space size={4}>
+                <Button type="text" size="small" icon={<PlusOutlined />} title="新建题库" onClick={() => setModal({ kind: 'bank' })} />
+                <Button type="text" size="small" icon={<EditOutlined />} title="重命名题库" disabled={!currentBank}
+                  onClick={() => setModal({ kind: 'bank', id: String(bankId) })} />
+                <Popconfirm
+                  title="删除题库"
+                  description={`确认删除空题库「${currentBank?.name || ''}」？`}
+                  okText="删除" okButtonProps={{ danger: true }} cancelText="取消" disabled={!currentBank}
+                  onConfirm={() => {
+                    if (!currentBank) return;
+                    if ((currentBank.question_count ?? 0) > 0) { toast(`题库下还有 ${currentBank.question_count} 道题，不能删除`); return; }
+                    act(adminApi.deleteBank(currentBank.id).run(), '题库已删除');
+                  }}
+                >
+                  <Button type="text" size="small" danger icon={<DeleteOutlined />} title="删除题库" disabled={!currentBank} />
+                </Popconfirm>
+              </Space>
+            }
+          >
+            <Table<BankDTO>
+              size="small"
+              rowKey={b => String(b.id)}
+              dataSource={banks.items}
+              columns={bankColumns}
+              pagination={false}
+              rowSelection={{
+                type: 'radio',
+                columnWidth: 36,
+                selectedRowKeys: bankId ? [bankId] : [],
+                onChange: keys => selectBank(String(keys[0] ?? '')),
+              }}
+              onRow={b => ({ onClick: () => selectBank(String(b.id)), style: { cursor: 'pointer' } })}
+              locale={{ emptyText: <Empty>还没有题库</Empty> }}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 12 }}>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {bPage} / {Math.max(1, Math.ceil(banks.total / 8))} 页 · 共 {banks.total}
+              </Text>
+              <Pagination size="small" simple current={bPage} pageSize={8} total={banks.total} onChange={p => setBPage(p)} />
+            </div>
+          </Card>
+        </Col>
+
+        <Col xs={24} lg={16} xl={17}>
+          <Card
+            size="small"
+            title={
+              <Space wrap size={6}>
+                <Text strong>{currentBank?.name || '请选择题库'}</Text>
+                <Text type="secondary" style={{ fontSize: 12.5 }}>{currentBank?.description || currentBank?.desc || ''}</Text>
+              </Space>
+            }
+          >
+            <Space wrap style={{ marginBottom: 12 }}>
+              <Upload accept=".xlsx" showUploadList={false} disabled={!bankId} beforeUpload={file => { importQuestions(file as File); return false; }}>
+                <Button icon={<UploadOutlined />} disabled={!bankId}>导入 Excel</Button>
+              </Upload>
+              <Button icon={<DownloadOutlined />} onClick={downloadTemplate}>下载模板</Button>
+              <Button icon={<DownloadOutlined />} onClick={exportCsv}>导出题库</Button>
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => setModal({ kind: 'question' })}>新增题目</Button>
+            </Space>
+
+            <Space wrap style={{ marginBottom: 12 }}>
+              <Input
+                allowClear prefix={<SearchOutlined />} placeholder="搜索本库题干" value={kw}
+                onChange={e => { setKw(e.target.value); setQPage(1); }} style={{ width: 240 }}
+              />
+              <Select
+                value={type} style={{ width: 140 }}
+                onChange={v => { setType((v || '') as QuestionType | ''); setQPage(1); }}
+                options={[{ value: '', label: '全部题型' }, ...TYPES.map(t => ({ value: t, label: TYPE_LABEL[t] }))]}
+              />
+              <Button icon={<SearchOutlined />} onClick={refresh}>搜索</Button>
+              <Text type="secondary" style={{ fontSize: 12.5 }}>筛选后 {questions.total} 道</Text>
+            </Space>
+
+            <Table<QuestionDTO>
+              size="small"
+              rowKey={q => String(q.id)}
+              dataSource={questions.items}
+              columns={questionColumns}
+              pagination={false}
+              locale={{ emptyText: <Empty>{bankId ? '该题库还没有题目' : '请先选择题库'}</Empty> }}
+            />
+            <Pager total={questions.total} page={qPage} size={qSize}
+              onPage={setQPage} onSize={s => { setQSize(s); setQPage(1); }} />
+          </Card>
+        </Col>
+      </Row>
 
       {modal?.kind === 'bank' && <BankForm id={modal.id} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
       {modal?.kind === 'question' && <QuestionForm id={modal.id} bankId={String(bankId)} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
@@ -149,59 +216,86 @@ export function BankPage() {
 }
 
 function BankForm({ id, onClose, onSaved }: { id?: string; onClose: () => void; onSaved: () => void }) {
-  const [name, setName] = useState('');
-  const [desc, setDesc] = useState('');
+  const [form] = Form.useForm<{ name: string; desc: string }>();
   const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!id) return;
     adminApi.banks({ page: 1, page_size: 100 }).run().then(d => {
       const b = d.items.find(x => String(x.id) === id);
-      if (b) { setName(b.name); setDesc(b.description || b.desc || ''); }
+      if (b) form.setFieldsValue({ name: b.name, desc: b.description || b.desc || '' });
     }).catch(() => {});
-  }, [id]);
-  return <Modal title={id ? '重命名题库' : '新建题库'} onClose={onClose}
-    footer={<><button className="btn sec" onClick={onClose}>取消</button>
-      <button className="btn" onClick={() => {
-        if (!name.trim()) { setErr('题库名称必填'); return; }
-        const req = id ? adminApi.updateBank(id, { name, desc, description: desc }) : adminApi.createBank({ name, desc, description: desc });
-        req.run().then(() => { toast(id ? '题库已更新' : '题库已创建'); onSaved(); }).catch((e: any) => setErr(e.message || '保存失败'));
-      }}>保存</button></>}>
-    <div className="form-grid">
-      <Field label="题库名称" full><input value={name} onChange={e => setName(e.target.value)} /></Field>
-      <Field label="题库说明" full><input value={desc} onChange={e => setDesc(e.target.value)} placeholder="可留空" /></Field>
-    </div>
-    {err && <div className="err-line show">{err}</div>}
-  </Modal>;
+  }, [id, form]);
+
+  const submit = async () => {
+    setErr('');
+    let values: { name: string; desc: string };
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    const { name, desc } = values;
+    const req = id ? adminApi.updateBank(id, { name, desc, description: desc }) : adminApi.createBank({ name, desc, description: desc });
+    setSaving(true);
+    req.run()
+      .then(() => { toast(id ? '题库已更新' : '题库已创建'); onSaved(); })
+      .catch((e: any) => setErr(e.message || '保存失败'))
+      .finally(() => setSaving(false));
+  };
+
+  return (
+    <Modal title={id ? '重命名题库' : '新建题库'} onClose={onClose}
+      footer={<Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={submit}>保存</Button></Space>}>
+      <Form form={form} layout="vertical" initialValues={{ name: '', desc: '' }}>
+        <Form.Item name="name" label="题库名称" rules={[{ required: true, whitespace: true, message: '题库名称必填' }]}>
+          <Input placeholder="如 安全生产题库" />
+        </Form.Item>
+        <Form.Item name="desc" label="题库说明">
+          <Input placeholder="可留空" />
+        </Form.Item>
+      </Form>
+      {err && <Alert type="error" showIcon message={err} style={{ marginTop: 12 }} />}
+    </Modal>
+  );
 }
 
+type QuestionFormValues = {
+  type: QuestionType;
+  score: number;
+  difficulty: Difficulty;
+  bank: string;
+  stem: string;
+  analysis?: string;
+};
+
 function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: string; onClose: () => void; onSaved: () => void }) {
-  const [type, setType] = useState<QuestionType>('radio');
-  const [score, setScore] = useState(20);
-  const [difficulty, setDifficulty] = useState<Difficulty>('easy');
-  const [bank, setBank] = useState(bankId);
-  const [stem, setStem] = useState('');
-  const [analysis, setAnalysis] = useState('');
+  const [form] = Form.useForm<QuestionFormValues>();
   const [options, setOptions] = useState<OptionDTO[]>([
     { k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false },
     { k: 'C', content: '', correct: false }, { k: 'D', content: '', correct: false },
   ]);
   const [banks, setBanks] = useState<BankDTO[]>([]);
   const [err, setErr] = useState('');
+  const [saving, setSaving] = useState(false);
+  const type = (Form.useWatch('type', form) ?? 'radio') as QuestionType;
+
   useEffect(() => {
     adminApi.banks({ page: 1, page_size: 100 }).run().then(d => setBanks(d.items)).catch(() => {});
     if (!id) return;
     adminApi.questions({ bank_id: bankId, page: 1, page_size: 100 }).run().then(d => {
       const q = d.items.find(x => String(x.id) === id);
       if (q) {
-        setType(q.type); setScore(q.score); setDifficulty(q.difficulty); setBank(String(q.bank_id ?? q.bankId ?? bankId));
-        setStem(q.stem); setAnalysis(q.analysis || '');
+        form.setFieldsValue({
+          type: q.type, score: q.score, difficulty: q.difficulty,
+          bank: String(q.bank_id ?? q.bankId ?? bankId), stem: q.stem, analysis: q.analysis || '',
+        });
         if (q.options?.length) setOptions(q.options.map(o => ({ ...o })));
       }
     }).catch(() => {});
-  }, [id, bankId]);
+  }, [id, bankId, form]);
 
   function changeType(t: QuestionType) {
-    setType(t);
     if (t === 'judge') setOptions([
       { k: 'T', content: '正确', correct: true }, { k: 'F', content: '错误', correct: false },
     ]);
@@ -211,42 +305,105 @@ function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: s
   function setCorrect(i: number) {
     setOptions(prev => prev.map((o, j) => ({ ...o, correct: type === 'multiple' ? (j === i ? !o.correct : o.correct) : j === i })));
   }
-  function save() {
-    if (!stem.trim()) { setErr('题干不能为空'); return; }
-    if (!(Number(score) > 0)) { setErr('分值必须大于 0'); return; }
-    if (type !== 'essay') {
+
+  const save = async () => {
+    setErr('');
+    let v: QuestionFormValues;
+    try {
+      v = await form.validateFields();
+    } catch {
+      return;
+    }
+    if (!(Number(v.score) > 0)) { setErr('分值必须大于 0'); return; }
+    if (v.type !== 'essay') {
       if (options.some(o => !o.content.trim())) { setErr('选项内容不能为空'); return; }
       if (!options.some(o => o.correct)) { setErr('请设置正确答案'); return; }
-      if (type !== 'multiple' && options.filter(o => o.correct).length > 1) { setErr('单选题只能有一个正确答案'); return; }
+      if (v.type !== 'multiple' && options.filter(o => o.correct).length > 1) { setErr('单选题只能有一个正确答案'); return; }
     }
-    const body = { type, stem, score: Number(score), bank_id: bank, difficulty, analysis, options: type === 'essay' ? [] : options };
+    const body = {
+      type: v.type, stem: v.stem, score: Number(v.score), bank_id: v.bank,
+      difficulty: v.difficulty, analysis: v.analysis || '', options: v.type === 'essay' ? [] : options,
+    };
     const req = id ? adminApi.updateQuestion(id, body) : adminApi.createQuestion(body);
-    req.run().then(() => { toast(id ? '题目已更新' : '题目已新增'); onSaved(); }).catch((e: any) => setErr(e.message || '保存失败'));
-  }
-  return <Modal wide title={id ? '编辑题目' : '新增题目'} subtitle="单选题与判断题只有一个正确答案" onClose={onClose}
-    footer={<><button className="btn sec" onClick={onClose}>取消</button><button className="btn" onClick={save}>保存</button></>}>
-    <div className="form-grid">
-      <Field label="题型"><select value={type} onChange={e => changeType(e.target.value as QuestionType)}>{TYPES.map(t => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}</select></Field>
-      <Field label="分值"><input type="number" min={1} value={score} onChange={e => setScore(Number(e.target.value))} /></Field>
-      <Field label="难度"><select value={difficulty} onChange={e => setDifficulty(e.target.value as Difficulty)}>{DIFFS.map(d => <option key={d} value={d}>{DIFF_LABEL[d]}</option>)}</select></Field>
-      <Field label="归属题库"><select value={bank} onChange={e => setBank(e.target.value)}>{banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
-      <Field label="题干" full><textarea style={{ minHeight: 70 }} value={stem} onChange={e => setStem(e.target.value)} /></Field>
-    </div>
-    <div style={{ marginTop: 14 }}>
-      {type === 'essay' ? <div className="muted" style={{ fontSize: 12.5 }}>主观题不设选项，由阅卷人评分</div> : <>
-        <label style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 8 }}>选项与正确答案</label>
-        <div className="opt-editor">
-          {options.map((o, i) => <div className="opt-row" key={i}>
-            <span className="k">{o.k}</span>
-            <input type="text" value={o.content} placeholder="选项内容" onChange={e => setOptions(prev => prev.map((x, j) => j === i ? { ...x, content: e.target.value } : x))} />
-            <input type={type === 'multiple' ? 'checkbox' : 'radio'} name="correct" checked={o.correct} onChange={() => setCorrect(i)} />
-            {type !== 'judge' && <button className="btn sm sec" onClick={() => setOptions(prev => prev.filter((_, j) => j !== i).map((x, j) => ({ ...x, k: String.fromCharCode(65 + j) })))}>删</button>}
-          </div>)}
-        </div>
-        {type !== 'judge' && <button className="btn sm sec" style={{ marginTop: 10 }} onClick={() => setOptions(prev => [...prev, { k: String.fromCharCode(65 + prev.length), content: '', correct: false }])}>+ 添加选项</button>}
-      </>}
-    </div>
-    <Field label="解析（可选）"><textarea style={{ minHeight: 60 }} value={analysis} onChange={e => setAnalysis(e.target.value)} /></Field>
-    {err && <div className="err-line show">{err}</div>}
-  </Modal>;
+    setSaving(true);
+    req.run()
+      .then(() => { toast(id ? '题目已更新' : '题目已新增'); onSaved(); })
+      .catch((e: any) => setErr(e.message || '保存失败'))
+      .finally(() => setSaving(false));
+  };
+
+  return (
+    <Modal wide title={id ? '编辑题目' : '新增题目'} subtitle="单选题与判断题只有一个正确答案" onClose={onClose}
+      footer={<Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={save}>保存</Button></Space>}>
+      <Form
+        form={form} layout="vertical"
+        initialValues={{ type: 'radio', score: 20, difficulty: 'easy', bank: bankId, stem: '', analysis: '' }}
+        onValuesChange={changed => { if (changed.type) changeType(changed.type as QuestionType); }}
+      >
+        <Row gutter={12}>
+          <Col xs={24} sm={12} md={6}>
+            <Form.Item name="type" label="题型">
+              <Select options={TYPES.map(t => ({ value: t, label: TYPE_LABEL[t] }))} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12} md={6}>
+            <Form.Item name="score" label="分值" rules={[
+              { required: true, message: '分值必须大于 0' },
+              { type: 'number', min: 0.01, message: '分值必须大于 0' },
+            ]}>
+              <InputNumber min={1} style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12} md={6}>
+            <Form.Item name="difficulty" label="难度">
+              <Select options={DIFFS.map(d => ({ value: d, label: DIFF_LABEL[d] }))} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12} md={6}>
+            <Form.Item name="bank" label="归属题库">
+              <Select options={banks.map(b => ({ value: String(b.id), label: b.name }))} />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Form.Item name="stem" label="题干" rules={[{ required: true, whitespace: true, message: '题干不能为空' }]}>
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} placeholder="输入题干" />
+        </Form.Item>
+
+        <Form.Item label="选项与正确答案">
+          {type === 'essay' ? <Text type="secondary" style={{ fontSize: 12.5 }}>主观题不设选项，由阅卷人评分</Text> : (
+            <>
+              {options.map((o, i) => (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                  <span style={{ ...MONO, minWidth: 24, textAlign: 'center' }}>{o.k}</span>
+                  <Input
+                    value={o.content} placeholder="选项内容"
+                    onChange={e => setOptions(prev => prev.map((x, j) => j === i ? { ...x, content: e.target.value } : x))}
+                  />
+                  {type === 'multiple'
+                    ? <Checkbox checked={o.correct} onChange={() => setCorrect(i)} />
+                    : <Radio checked={o.correct} onChange={() => setCorrect(i)} />}
+                  <Text type="secondary" style={{ fontSize: 12 }}>正确</Text>
+                  {type !== 'judge' && (
+                    <Button size="small" danger icon={<DeleteOutlined />} title="删除选项"
+                      onClick={() => setOptions(prev => prev.filter((_, j) => j !== i).map((x, j) => ({ ...x, k: String.fromCharCode(65 + j) })))} />
+                  )}
+                </div>
+              ))}
+              {type !== 'judge' && (
+                <Button size="small" icon={<PlusOutlined />} style={{ marginTop: 4 }}
+                  onClick={() => setOptions(prev => [...prev, { k: String.fromCharCode(65 + prev.length), content: '', correct: false }])}>
+                  添加选项
+                </Button>
+              )}
+            </>
+          )}
+        </Form.Item>
+
+        <Form.Item name="analysis" label="解析（可选）">
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} />
+        </Form.Item>
+      </Form>
+      {err && <Alert type="error" showIcon message={err} />}
+    </Modal>
+  );
 }

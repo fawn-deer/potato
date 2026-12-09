@@ -1,4 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Breadcrumb, Button, Layout, Menu, Space, Typography } from 'antd';
+import {
+  DatabaseOutlined, FileTextOutlined, LogoutOutlined, ProfileOutlined, SettingOutlined, UserOutlined,
+} from '@ant-design/icons';
 import { adminApi, ApiError } from '../shared/api';
 import { getAdminSid, clearAdminSid } from '../shared/session';
 import type { ExamDTO } from '../shared/types';
@@ -10,11 +14,11 @@ import { SettingsPage } from './SettingsPage';
 /** 管理端一级导航页面。 */
 export type AdminPage = 'exam' | 'question' | 'paper' | 'settings';
 
-const NAV: Array<{ key: AdminPage; icon: string; label: string }> = [
-  { key: 'exam', icon: '▤', label: '考试管理' },
-  { key: 'question', icon: '✎', label: '题库' },
-  { key: 'paper', icon: '▦', label: '试卷' },
-  { key: 'settings', icon: '⚙', label: '系统设置' },
+const NAV: Array<{ key: AdminPage; icon: ReactNode; label: string }> = [
+  { key: 'exam', icon: <FileTextOutlined />, label: '考试管理' },
+  { key: 'question', icon: <DatabaseOutlined />, label: '题库' },
+  { key: 'paper', icon: <ProfileOutlined />, label: '试卷' },
+  { key: 'settings', icon: <SettingOutlined />, label: '系统设置' },
 ];
 
 export function AdminApp() {
@@ -56,42 +60,79 @@ export function AdminApp() {
 
   if (!sid) return null;
 
+  const pageTitle = NAV.find(n => n.key === page)?.label ?? '';
+  const subTitle = subView ? (subView.kind === 'grading' ? '阅卷' : '成绩') : null;
+
   return (
-    <div className="app-shell">
-      <aside className="side">
-        <div className="logo"><span className="dot">考</span><b>{username || '培训考试系统'}</b></div>
-        <nav>
-          {NAV.map(n => (
-            <button key={n.key} className={'nav' + (page === n.key && !subView ? ' active' : '')}
-              onClick={() => { setPage(n.key); setSubView(null); }}>
-              <span className="ico">{n.icon}</span>{n.label}
-            </button>
-          ))}
-        </nav>
-        <div className="side-foot">
-          <button className="link" onClick={doLogout}>退出登录</button>
+    <Layout style={{ minHeight: '100vh', background: 'var(--bg)' }}>
+      <Layout.Sider
+        theme="light"
+        width={216}
+        breakpoint="md"
+        collapsedWidth={0}
+        style={{
+          position: 'sticky', top: 0, alignSelf: 'flex-start', height: '100vh',
+          background: '#fff', borderRight: '1px solid var(--line)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '18px 16px 16px', fontSize: 15 }}>
+          <span style={{
+            width: 26, height: 26, borderRadius: 8, background: 'var(--brand)', color: '#fff',
+            display: 'grid', placeItems: 'center', fontSize: 13, fontWeight: 700, flex: '0 0 auto',
+          }}>考</span>
+          <b style={{ fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {username || '培训考试系统'}
+          </b>
         </div>
-      </aside>
-      <main className="content">
-        {page === 'exam' && (
-          subView ? (
-            subView.kind === 'grading'
-              ? <GradingRouter exam={subView.exam} onBack={() => setSubView(null)} />
-              : <ResultRouter exam={subView.exam} onBack={() => setSubView(null)} />
-          ) : (
-            <ExamsPage
-              page={listState.page} size={listState.size} kw={listState.kw}
-              onStateChange={setListState}
-              onGrading={(exam) => setSubView({ kind: 'grading', exam, backPage: listState.page })}
-              onResult={(exam) => setSubView({ kind: 'result', exam, backPage: listState.page })}
-            />
-          )
-        )}
-        {page === 'question' && <BankPage />}
-        {page === 'paper' && <PaperPage />}
-        {page === 'settings' && <SettingsPage />}
-      </main>
-    </div>
+        <Menu
+          mode="inline"
+          selectedKeys={[page]}
+          items={NAV.map(n => ({ key: n.key, icon: n.icon, label: n.label }))}
+          onClick={({ key }) => { setPage(key as AdminPage); setSubView(null); }}
+          style={{ borderInlineEnd: 0 }}
+        />
+      </Layout.Sider>
+
+      <Layout style={{ minWidth: 0, background: 'var(--bg)' }}>
+        <Layout.Header style={{
+          height: 56, lineHeight: 'normal', padding: '0 24px', background: '#fff',
+          borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center',
+          justifyContent: 'space-between', gap: 16, position: 'sticky', top: 0, zIndex: 10,
+        }}>
+          <Breadcrumb items={[
+            { title: '管理后台' },
+            { title: pageTitle },
+            ...(subTitle ? [{ title: subTitle }] : []),
+          ]} />
+          <Space size={4} align="center">
+            <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+              <UserOutlined style={{ marginRight: 5 }} />{username || '未命名账号'}
+            </Typography.Text>
+            <Button type="text" size="small" icon={<LogoutOutlined />} onClick={doLogout}>退出登录</Button>
+          </Space>
+        </Layout.Header>
+
+        <Layout.Content style={{ padding: '22px 26px 40px', minWidth: 0 }}>
+          {page === 'exam' && (
+            subView ? (
+              subView.kind === 'grading'
+                ? <GradingRouter exam={subView.exam} onBack={() => setSubView(null)} />
+                : <ResultRouter exam={subView.exam} onBack={() => setSubView(null)} />
+            ) : (
+              <ExamsPage
+                page={listState.page} size={listState.size} kw={listState.kw}
+                onStateChange={setListState}
+                onGrading={(exam) => setSubView({ kind: 'grading', exam, backPage: listState.page })}
+                onResult={(exam) => setSubView({ kind: 'result', exam, backPage: listState.page })}
+              />
+            )
+          )}
+          {page === 'question' && <BankPage />}
+          {page === 'paper' && <PaperPage />}
+          {page === 'settings' && <SettingsPage />}
+        </Layout.Content>
+      </Layout>
+    </Layout>
   );
 }
 

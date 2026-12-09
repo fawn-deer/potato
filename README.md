@@ -2,7 +2,7 @@
 
 培训考试系统（本地/私有化部署，单组织单租户，仅中文）。
 
-- 技术栈：Rust（axum + sea-orm）+ React（Vite）
+- 技术栈：Rust（axum + sea-orm）+ React 18（Vite + antd，管理端）
 - 详细设计见 `docs/考试系统自研Spec-Rust.md`
 
 ## 文档
@@ -62,4 +62,4 @@ potato/
 
 依赖方向：`api → core → db`；`jobs`、`queue` 复用 `core`；`core` 不引入 ORM，判分与抽题可脱离数据库单测。
 
-前端用 Vite + React + TypeScript，源码在 `web/src/`，构建产物 `web/dist/` 由后端 `rust-embed` 打包进二进制。
+前端用 Vite + React + TypeScript，管理端组件基于 antd；源码在 `web/src/`，构建产物 `web/dist/` 由后端 `rust-embed` 打包进二进制。管理端按路由懒加载，antd 不进入考生端 H5 首包。

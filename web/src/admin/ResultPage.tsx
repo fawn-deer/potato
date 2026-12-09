@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
+import { Alert, Button, Input, Select, Space, Table } from 'antd';
+import type { TableColumnsType } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { adminApi, downloadCsv } from '../shared/api';
-import type { ExamDTO, ResultsDTO, QuestionStatDTO, SheetDTO } from '../shared/types';
+import type { ExamDTO, ResultsDTO, QuestionStatDTO, SheetDTO, ResultDTO } from '../shared/types';
 import { fmtScore, safeName } from '../shared/format';
 import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
 
@@ -37,11 +40,56 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
     }).catch((e: any) => toast(e.message || '导出失败'));
   }
 
+  const columns: TableColumnsType<ResultDTO> = [
+    { title: '姓名', width: 110, render: (_: unknown, s: ResultDTO) => <b>{s.name}</b> },
+    { title: '账号', width: 120, render: (_: unknown, s: ResultDTO) => <span className="mono">{s.account}</span> },
+    { title: '客观题', width: 85, render: (_: unknown, s: ResultDTO) => <span className="mono">{fmtScore(s.objective_score)}</span> },
+    { title: '主观题', width: 85, render: (_: unknown, s: ResultDTO) => <span className="mono">{s.subjective_score == null ? '—' : fmtScore(s.subjective_score)}</span> },
+    { title: '总分', width: 85, render: (_: unknown, s: ResultDTO) => <b className="mono">{s.total_score == null ? '—' : fmtScore(s.total_score)}</b> },
+    {
+      title: '是否及格', width: 100,
+      render: (_: unknown, s: ResultDTO) => {
+        const isPass = s.is_pass ?? (s.total_score == null ? null : s.total_score >= passLine);
+        return s.score_error
+          ? <Pill tone="bad">判分异常</Pill>
+          : isPass == null ? <Pill tone="warn">待阅卷</Pill> : isPass ? <Pill tone="ok">及格</Pill> : <Pill tone="bad">未及格</Pill>;
+      },
+    },
+    {
+      title: '切屏', width: 85,
+      render: (_: unknown, s: ResultDTO) => s.switches ? <Pill tone="warn">{s.switches} 次</Pill> : <Pill tone="gray">—</Pill>,
+    },
+    {
+      title: '操作', width: 160,
+      render: (_: unknown, s: ResultDTO) => (
+        <Space size={0} wrap>
+          <Button type="link" size="small" onClick={() => setSheetAcc(s.account)}>详情</Button>
+          {s.score_error && s.public_id && (
+            <Button type="link" size="small" danger onClick={() => confirmRescore(s.public_id!, refresh)}>手动重判</Button>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const statColumns: TableColumnsType<QuestionStatDTO> = [
+    { title: '题目', render: (_: unknown, x: QuestionStatDTO) => x.stem },
+    {
+      title: '题型', width: 110,
+      render: (_: unknown, x: QuestionStatDTO) => ({ radio: '单选题', multiple: '多选题', judge: '判断题', essay: '主观题' } as Record<string, string>)[x.type] ?? x.type,
+    },
+    { title: '作答', width: 85, render: (_: unknown, x: QuestionStatDTO) => <span className="mono">{x.attempts}</span> },
+    { title: '正确', width: 85, render: (_: unknown, x: QuestionStatDTO) => <span className="mono">{x.type === 'essay' ? '—' : x.correct}</span> },
+    { title: '正确率', width: 95, render: (_: unknown, x: QuestionStatDTO) => <span className="mono">{x.rate || '—'}</span> },
+  ];
+
   return <>
-    <div className="crumb"><button className="link" onClick={onBack}>‹ 返回考试列表</button></div>
+    <div className="crumb"><Button type="link" size="small" style={{ padding: 0 }} onClick={onBack}>‹ 返回考试列表</Button></div>
     <div className="page-head">
       <div><h1>成绩 · {exam.name}</h1><p>{exam.session_name || exam.session} · 按交卷时间倒序</p></div>
-      <div className="actions"><button className="btn sec" onClick={exportCsv}>导出本场成绩(CSV)</button></div>
+      <Space>
+        <Button icon={<DownloadOutlined />} onClick={exportCsv}>导出本场成绩(CSV)</Button>
+      </Space>
     </div>
     <div className="cards">
       <Card k="平均分" v={stats ? fmtScore(stats.avg) : '—'} />
@@ -51,47 +99,41 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
     </div>
     <div className="panel">
       <div className="toolbar">
-        <input placeholder="搜索姓名 / 账号" value={kw} onChange={e => { setKw(e.target.value); setPage(1); }} style={{ width: 200 }} />
-        <select value={pass} onChange={e => { setPass(e.target.value); setPage(1); }}>
-          <option value="">全部</option><option value="pass">及格</option><option value="fail">未及格</option><option value="pending">待阅卷</option>
-        </select>
+        <Input allowClear placeholder="搜索姓名 / 账号" value={kw} style={{ width: 200 }}
+          onChange={e => { setKw(e.target.value); setPage(1); }} />
+        <Select
+          style={{ width: 130 }}
+          value={pass === '' ? 'all' : pass}
+          onChange={v => { setPass(v === 'all' ? '' : v); setPage(1); }}
+          options={[
+            { value: 'all', label: '全部' },
+            { value: 'pass', label: '及格' },
+            { value: 'fail', label: '未及格' },
+            { value: 'pending', label: '待阅卷' },
+          ]}
+        />
         <span className="muted" style={{ fontSize: 12.5 }}>筛选后 {data?.total ?? 0} 份</span>
       </div>
-      <table>
-        <thead><tr><th>姓名</th><th>账号</th><th>客观题</th><th>主观题</th><th>总分</th><th>是否及格</th><th>切屏</th><th>操作</th></tr></thead>
-        <tbody>
-          {(data?.items || []).map(s => {
-            const isPass = s.is_pass ?? (s.total_score == null ? null : s.total_score >= passLine);
-            return <tr key={s.account}>
-              <td><b>{s.name}</b></td><td className="mono">{s.account}</td>
-              <td className="mono">{fmtScore(s.objective_score)}</td>
-              <td className="mono">{s.subjective_score == null ? '—' : fmtScore(s.subjective_score)}</td>
-              <td className="mono"><b>{s.total_score == null ? '—' : fmtScore(s.total_score)}</b></td>
-              <td>{s.score_error ? <Pill tone="bad">判分异常</Pill> : isPass == null ? <Pill tone="warn">待阅卷</Pill> : isPass ? <Pill tone="ok">及格</Pill> : <Pill tone="bad">未及格</Pill>}</td>
-              <td>{s.switches ? <Pill tone="warn">{s.switches} 次</Pill> : <Pill tone="gray">—</Pill>}</td>
-              <td><div className="row-actions">
-                <button className="link" onClick={() => setSheetAcc(s.account)}>详情</button>
-                {s.score_error && s.public_id && <button className="link" onClick={() => confirmRescore(s.public_id!, refresh)}>手动重判</button>}
-              </div></td>
-            </tr>;
-          })}
-          {!data?.items?.length && <tr><td colSpan={8}><Empty>本场暂无成绩</Empty></td></tr>}
-        </tbody>
-      </table>
+      <Table<ResultDTO>
+        rowKey={r => String(r.account)}
+        size="middle"
+        dataSource={data?.items || []}
+        columns={columns}
+        pagination={false}
+        locale={{ emptyText: <Empty>本场暂无成绩</Empty> }}
+      />
       <Pager total={data?.total ?? 0} page={page} size={size} onPage={setPage} onSize={s => { setSize(s); setPage(1); }} />
     </div>
     <div className="panel">
       <div className="panel-head"><b>题目正确率</b><span className="muted" style={{ fontSize: 12.5 }}>仅统计本场，按作答次数排序，主观题不计正确率</span></div>
-      <table>
-        <thead><tr><th>题目</th><th>题型</th><th>作答</th><th>正确</th><th>正确率</th></tr></thead>
-        <tbody>
-          {qstats.map((x, i) => <tr key={i}>
-            <td>{x.stem}</td><td>{x.type === 'essay' ? '主观题' : ({ radio: '单选题', multiple: '多选题', judge: '判断题', essay: '主观题' } as any)[x.type]}</td>
-            <td className="mono">{x.attempts}</td><td className="mono">{x.type === 'essay' ? '—' : x.correct}</td><td className="mono">{x.rate || '—'}</td>
-          </tr>)}
-          {!qstats.length && <tr><td colSpan={5}><Empty>暂无作答数据</Empty></td></tr>}
-        </tbody>
-      </table>
+      <Table<QuestionStatDTO>
+        rowKey={(r: QuestionStatDTO) => `${r.type}-${r.stem}`}
+        size="middle"
+        dataSource={qstats}
+        columns={statColumns}
+        pagination={false}
+        locale={{ emptyText: <Empty>暂无作答数据</Empty> }}
+      />
     </div>
     {sheetAcc && <SheetDetailModal exam={exam} account={sheetAcc} onClose={() => setSheetAcc(null)} />}
   </>;
@@ -105,11 +147,9 @@ function SheetDetailModal({ exam, account, onClose }: { exam: ExamDTO; account: 
   const [sheet, setSheet] = useState<SheetDTO | null>(null);
   useEffect(() => { adminApi.sheet(exam.id, account).run().then(setSheet).catch((e: any) => toast(e.message || '加载答卷失败')); }, [exam.id, account]);
   return <Modal wide title={`答卷详情 · ${sheet?.name || account}`} subtitle={sheet ? `${exam.session_name || exam.session} · ${sheet.submit_at} · ${sheet.submit_type}` : ''} onClose={onClose}
-    footer={<button className="btn" onClick={onClose}>关闭</button>}>
+    footer={<Button onClick={onClose}>关闭</Button>}>
     {!sheet ? <Empty>加载中…</Empty> : <>
-      {sheet.score_error && <div style={{ background: 'var(--bad-soft)', color: 'var(--bad)', padding: 12, borderRadius: 9, marginBottom: 12, fontSize: 13 }}>
-        判分异常：{sheet.score_error}
-      </div>}
+      {sheet.score_error && <Alert style={{ marginBottom: 12 }} type="error" showIcon title={`判分异常：${sheet.score_error}`} />}
       {(sheet.items || []).map((q, i) => {
         const ans = Array.isArray(q.answer) ? q.answer.join('、') : String(q.answer || '—');
         return <div key={q.item_public_id || i} style={{ padding: '10px 0', borderBottom: '1px solid #f0f3f8', fontSize: 13.5 }}>

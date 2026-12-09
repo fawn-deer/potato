@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
+import {
+  Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag, Typography,
+} from 'antd';
+import type { TableColumnsType } from 'antd';
 import { adminApi } from '../shared/api';
 import type { AdminDTO, AuditLogDTO, MultiScoreStrategy, SettingsDTO } from '../shared/types';
-import { Field, Modal, Pill, toast } from '../shared/ui';
+import { Empty, toast } from '../shared/ui';
 
 /** 后端未返回字段时使用的默认设置。 */
 const DEFAULT_SETTINGS: SettingsDTO = {
@@ -11,6 +15,16 @@ const DEFAULT_SETTINGS: SettingsDTO = {
   allow_query: true,
   switch_warn_threshold: 3,
 };
+
+const MULTI_OPTIONS: Array<{ value: MultiScoreStrategy; label: string }> = [
+  { value: 'no_partial', label: '少选不得分' },
+  { value: 'partial', label: '少选得半分' },
+];
+
+const QUERY_OPTIONS: Array<{ value: '1' | '0'; label: string }> = [
+  { value: '1', label: '允许（仅总分，不展示答案）' },
+  { value: '0', label: '不允许' },
+];
 
 export function SettingsPage() {
   const [editing, setEditing] = useState<SettingsDTO>(DEFAULT_SETTINGS);
@@ -57,97 +71,203 @@ export function SettingsPage() {
       .finally(() => setSaving(false));
   };
 
+  /** 统一处理管理员操作：成功提示 + 可选副作用 + 刷新列表。 */
+  const runAction = (p: Promise<any>, okText: string, after?: (d: any) => void) => p
+    .then(d => { toast(okText); after?.(d); refresh(); })
+    .catch((e: any) => toast(e.message));
+
+  const toggleStatus = (a: AdminDTO) => runAction(adminApi.updateAdmin(a.id, { status: a.status ? 0 : 1 }).run(),
+    a.status ? '已停用' : '已启用');
+
+  const resetPassword = (a: AdminDTO) => runAction(adminApi.updateAdmin(a.id, { action: 'reset' }).run(),
+    '密码已重置', (d: any) => { setResetAdmin(a); setTempPwd(d?.temp_password || 'ExTmp#2026'); });
+
+  const adminColumns: TableColumnsType<AdminDTO> = [
+    {
+      title: '账号',
+      key: 'username',
+      render: (_, a) => <Typography.Text strong>{a.username}</Typography.Text>,
+    },
+    {
+      title: '状态',
+      key: 'status',
+      width: 90,
+      render: (_, a) => (a.status ? <Tag color="success">启用</Tag> : <Tag>停用</Tag>),
+    },
+    {
+      title: '创建时间',
+      key: 'created_at',
+      render: (_, a) => <span className="mono">{a.created_at ?? a.createdAt ?? '—'}</span>,
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 170,
+      render: (_, a) => (
+        <Space size={4}>
+          <Button type="link" size="small" onClick={() => toggleStatus(a)}>{a.status ? '停用' : '启用'}</Button>
+          <Button type="link" size="small" onClick={() => resetPassword(a)}>重置密码</Button>
+        </Space>
+      ),
+    },
+  ];
+
+  /** 审计日志无稳定主键，按顺序生成行键。 */
+  const logRows = logs.slice(0, 50).map((l, i) => ({ ...l, key: `${i}-${l.at}` }));
+
+  const logColumns: TableColumnsType<AuditLogDTO & { key: string }> = [
+    { title: '时间', key: 'at', width: 200, render: (_, l) => <span className="mono">{l.at}</span> },
+    { title: '操作人', key: 'operator', width: 140, render: (_, l) => l.operator },
+    { title: '动作', key: 'action', width: 200, render: (_, l) => <Typography.Text strong>{l.action}</Typography.Text> },
+    { title: '对象', key: 'target', render: (_, l) => l.target || '—' },
+  ];
+
   return <>
-    <div className="page-head"><div><h1>系统设置</h1><p>基础配置、管理员账号与操作日志</p></div></div>
-    <div className="panel">
-      <div className="panel-head"><b>基础配置</b></div>
-      <div className="panel-body">
-        <div className="form-grid">
-          <Field label="系统名称">
-            <input id="setName" value={editing.system_name} onChange={e => patch({ system_name: e.target.value })} />
-          </Field>
-          <Field label="默认及格线（分）">
-            <input id="setPass" type="number" min={0} step={1} value={passText}
-              onChange={e => setPassText(e.target.value)} />
-          </Field>
-          <Field label="多选判分策略">
-            <select id="setMulti" value={editing.multi_score_strategy}
-              onChange={e => patch({ multi_score_strategy: e.target.value as MultiScoreStrategy })}>
-              <option value="no_partial">少选不得分</option><option value="partial">少选得半分</option>
-            </select>
-          </Field>
-          <Field label="是否允许考生查分">
-            <select id="setQuery" value={editing.allow_query ? '1' : '0'}
-              onChange={e => patch({ allow_query: e.target.value === '1' })}>
-              <option value="1">允许（仅总分，不展示答案）</option><option value="0">不允许</option>
-            </select>
-          </Field>
-          <Field label="切屏提醒阈值（次）">
-            <input id="setWarn" type="number" min={1} step={1} value={editing.switch_warn_threshold}
-              onChange={e => patch({ switch_warn_threshold: Number(e.target.value || 1) })} />
-          </Field>
-        </div>
-        <div className="hint" style={{ marginTop: 12 }}>数据库与运行模式由配置文件决定。</div>
-        <div style={{ marginTop: 16 }}><button className="btn" id="setSave" disabled={saving} onClick={save}>
-          {saving ? '保存中…' : '保存配置'}
-        </button></div>
+    <div className="page-head">
+      <div>
+        <Typography.Title level={4} style={{ margin: 0 }}>系统设置</Typography.Title>
+        <Typography.Text type="secondary">基础配置、管理员账号与操作日志</Typography.Text>
       </div>
     </div>
-    <div className="panel">
-      <div className="panel-head"><b>管理员账号</b><button className="btn sm sec" onClick={() => setAddOpen(true)}>新增管理员</button></div>
-      <table>
-        <thead><tr><th>账号</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
-        <tbody>
-          {admins.map(a => <tr key={a.id}>
-            <td><b>{a.username}</b></td>
-            <td>{a.status ? <Pill tone="ok">启用</Pill> : <Pill tone="gray">停用</Pill>}</td>
-            <td className="mono">{a.created_at ?? a.createdAt}</td>
-            <td><div className="row-actions">
-              <button className="link" onClick={() => adminApi.updateAdmin(a.id, { status: a.status ? 0 : 1 }).run()
-                .then(() => { toast(a.status ? '已停用' : '已启用'); refresh(); }).catch((e: any) => toast(e.message))}>{a.status ? '停用' : '启用'}</button>
-              <button className="link" onClick={() => adminApi.updateAdmin(a.id, { action: 'reset' }).run()
-                .then((d: any) => { toast('密码已重置'); setResetAdmin(a); setTempPwd(d?.temp_password || 'ExTmp#2026'); refresh(); })
-                .catch((e: any) => toast(e.message))}>重置密码</button>
-            </div></td>
-          </tr>)}
-          {!admins.length && <tr><td colSpan={4}><div className="empty">暂无管理员</div></td></tr>}
-        </tbody>
-      </table>
-    </div>
-    <div className="panel">
-      <div className="panel-head"><b>操作日志</b><span className="muted" style={{ fontSize: 12.5 }}>最近 50 条</span></div>
-      <table>
-        <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th></tr></thead>
-        <tbody>
-          {logs.slice(0, 50).map((l, i) => <tr key={i}>
-            <td className="mono">{l.at}</td><td>{l.operator}</td><td><b>{l.action}</b></td><td>{l.target || '—'}</td>
-          </tr>)}
-          {!logs.length && <tr><td colSpan={4}><div className="empty">暂无日志</div></td></tr>}
-        </tbody>
-      </table>
-    </div>
+
+    <Card
+      title="基础配置"
+      style={{ marginBottom: 16 }}
+      styles={{ body: { padding: 16 } }}
+    >
+      <Form layout="vertical" requiredMark={false}>
+        <Row gutter={20}>
+          <Col xs={24} md={12}>
+            <Form.Item label="系统名称">
+              <Input id="setName" value={editing.system_name}
+                onChange={e => patch({ system_name: e.target.value })} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={12}>
+            <Form.Item label="默认及格线（分）">
+              <InputNumber<string> id="setPass" stringMode min="0" step="1" style={{ width: '100%' }}
+                value={passText}
+                onChange={v => setPassText(v == null ? '' : String(v))} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={12}>
+            <Form.Item label="多选判分策略">
+              <Select<MultiScoreStrategy> id="setMulti" style={{ width: '100%' }}
+                value={editing.multi_score_strategy} options={MULTI_OPTIONS}
+                onChange={v => patch({ multi_score_strategy: v })} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={12}>
+            <Form.Item label="是否允许考生查分">
+              <Select id="setQuery" style={{ width: '100%' }}
+                value={editing.allow_query ? '1' : '0'} options={QUERY_OPTIONS}
+                onChange={v => patch({ allow_query: v === '1' })} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={12}>
+            <Form.Item label="切屏提醒阈值（次）" style={{ marginBottom: 8 }}>
+              <InputNumber id="setWarn" min={1} step={1} style={{ width: '100%' }}
+                value={editing.switch_warn_threshold}
+                onChange={v => patch({ switch_warn_threshold: Number(v ?? 1) })} />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>数据库与运行模式由配置文件决定。</Typography.Text>
+        <div style={{ marginTop: 16 }}>
+          <Button id="setSave" type="primary" loading={saving} onClick={save}>保存配置</Button>
+        </div>
+      </Form>
+    </Card>
+
+    <Card
+      title="管理员账号"
+      style={{ marginBottom: 16 }}
+      styles={{ body: { padding: 0 } }}
+      extra={<Button size="small" onClick={() => setAddOpen(true)}>新增管理员</Button>}
+    >
+      <Table<AdminDTO>
+        rowKey="id"
+        pagination={false}
+        columns={adminColumns}
+        dataSource={admins}
+        locale={{ emptyText: <Empty>暂无管理员</Empty> }}
+      />
+    </Card>
+
+    <Card
+      title="操作日志"
+      style={{ marginBottom: 16 }}
+      styles={{ body: { padding: 0 } }}
+      extra={<Typography.Text type="secondary" style={{ fontSize: 12.5 }}>最近 50 条</Typography.Text>}
+    >
+      <Table<AuditLogDTO & { key: string }>
+        rowKey="key"
+        pagination={false}
+        columns={logColumns}
+        dataSource={logRows}
+        locale={{ emptyText: <Empty>暂无日志</Empty> }}
+      />
+    </Card>
+
     {addOpen && <AddAdminModal onClose={() => setAddOpen(false)} onSaved={() => { setAddOpen(false); refresh(); }} />}
-    {resetAdmin && <Modal title={`重置密码 · ${resetAdmin.username}`} subtitle="请将临时密码线下告知该管理员，登录后自行修改" onClose={() => setResetAdmin(null)}
-      footer={<button className="btn" onClick={() => setResetAdmin(null)}>知道了</button>}>
-      <div style={{ background: '#fafbfd', border: '1px solid var(--line)', borderRadius: 10, padding: 16, textAlign: 'center', fontSize: 22, fontWeight: 700, letterSpacing: 1 }}>{tempPwd}</div>
-    </Modal>}
+
+    {resetAdmin && (
+      <Modal
+        open
+        centered
+        width={520}
+        title={`重置密码 · ${resetAdmin.username}`}
+        onCancel={() => setResetAdmin(null)}
+        footer={<Button onClick={() => setResetAdmin(null)}>知道了</Button>}
+      >
+        <Typography.Text type="secondary">请将临时密码线下告知该管理员，登录后自行修改</Typography.Text>
+        <div style={{
+          marginTop: 12, background: 'var(--panel)', border: '1px solid var(--line)',
+          borderRadius: 10, padding: 16, textAlign: 'center',
+        }}>
+          <Typography.Text strong copyable style={{ fontSize: 22, letterSpacing: 1 }}>{tempPwd}</Typography.Text>
+        </div>
+      </Modal>
+    )}
   </>;
 }
 
 function AddAdminModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [form] = Form.useForm<{ username: string; password?: string }>();
+  const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState('');
-  return <Modal title="新增管理员" onClose={onClose}
-    footer={<><button className="btn sec" onClick={onClose}>取消</button>
-      <button className="btn" onClick={() => {
-        if (!username.trim()) { setErr('账号必填'); return; }
-        adminApi.createAdmin({ username, password }).run().then(() => { toast('已新增管理员'); onSaved(); }).catch((e: any) => setErr(e.message || '新增失败'));
-      }}>添加</button></>}>
-    <div className="form-grid">
-      <Field label="管理员账号"><input value={username} onChange={e => setUsername(e.target.value)} placeholder="如 operator" /></Field>
-      <Field label="初始密码"><input value={password} onChange={e => setPassword(e.target.value)} placeholder="可留空由系统生成" /></Field>
-    </div>
-    {err && <div className="err-line show">{err}</div>}
+  return <Modal
+    open
+    centered
+    width={520}
+    title="新增管理员"
+    okText="添加"
+    cancelText="取消"
+    confirmLoading={submitting}
+    onOk={() => form.submit()}
+    onCancel={onClose}
+  >
+    <Form
+      form={form}
+      layout="vertical"
+      requiredMark={false}
+      onFinish={values => {
+        setErr('');
+        setSubmitting(true);
+        adminApi.createAdmin({ username: values.username, password: values.password ?? '' }).run()
+          .then(() => { toast('已新增管理员'); onSaved(); })
+          .catch((e: any) => setErr(e.message || '新增失败'))
+          .finally(() => setSubmitting(false));
+      }}
+    >
+      <Form.Item name="username" label="管理员账号"
+        rules={[{ required: true, whitespace: true, message: '账号必填' }]}>
+        <Input placeholder="如 operator" autoComplete="off" />
+      </Form.Item>
+      <Form.Item name="password" label="初始密码" style={{ marginBottom: 8 }}>
+        <Input.Password placeholder="可留空由系统生成" autoComplete="new-password" />
+      </Form.Item>
+    </Form>
+    {err && <div style={{ marginTop: 8 }}><Typography.Text type="danger">{err}</Typography.Text></div>}
   </Modal>;
 }

@@ -17,6 +17,7 @@ export function Modal({ title, subtitle, children, footer, onClose, wide }: {
       width={wide ? 920 : 760}
       onCancel={onClose}
       footer={footer ?? null}
+      styles={{ body: { maxHeight: 'calc(100vh - 220px)', overflowY: 'auto' } }}
       title={<div className="modal-title"><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>}
     >
       {children}

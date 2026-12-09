@@ -1,12 +1,26 @@
 import { useEffect, useState } from 'react';
+import {
+  Alert, Button, Col, DatePicker, Form, Image, Input, InputNumber, Popconfirm, Row,
+  Select, Space, Switch, Table, Upload,
+} from 'antd';
+import type { TableColumnsType, UploadFile } from 'antd';
+import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import dayjs from 'dayjs';
 import { adminApi } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
 import { statusLabel, statusTone } from '../shared/types';
 import { fmtScore, dateOnly } from '../shared/format';
-import { Card, Empty, Field, Modal, Pager, Pill, confirmDialog, toast } from '../shared/ui';
+import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
 
 const TYPE_LABEL: Record<string, string> = { radio: '单选题', multiple: '多选题', judge: '判断题', essay: '主观题' };
 const DIFF_LABEL: Record<string, string> = { easy: '简单', medium: '中等', hard: '困难' };
+/** 提交给后端的时间格式：带时区偏移的 RFC3339，保留本地墙上时间。 */
+const TIME_FMT = 'YYYY-MM-DDTHH:mm:ssZ';
+
+function parseTime(v?: string) {
+  const d = dayjs(v || '');
+  return d.isValid() ? d : null;
+}
 
 export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }: {
   page: number; size: number; kw: string;
@@ -37,14 +51,70 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
 
   const act = (fn: Promise<any>, msg: string) => fn.then(() => { toast(msg); reload(); }).catch((e: any) => toast(e.message || '操作失败'));
 
+  const columns: TableColumnsType<ExamDTO> = [
+    {
+      title: '考试名称', dataIndex: 'name', width: 220,
+      render: (v: string) => <b>{v}</b>,
+    },
+    { title: '场次', width: 130, render: (_: unknown, e: ExamDTO) => sessionOf(e) },
+    {
+      title: '进入时间', width: 200,
+      render: (_: unknown, e: ExamDTO) => (
+        <span className="mono">{dateOnly(e.earliest || e.earliest_enter_at)} ~ {(e.latest || e.latest_enter_at || '').slice(11, 16)}</span>
+      ),
+    },
+    { title: '时长', width: 90, render: (_: unknown, e: ExamDTO) => `${e.duration ?? e.duration_minutes} 分钟` },
+    { title: '名单', width: 70, render: (_: unknown, e: ExamDTO) => <span className="mono">{e.candidate_count ?? '—'}</span> },
+    { title: '已交卷', width: 80, render: (_: unknown, e: ExamDTO) => <span className="mono">{e.submitted_count ?? '—'}</span> },
+    {
+      title: '状态', width: 95,
+      render: (_: unknown, e: ExamDTO) => <Pill tone={statusTone(e.status)}>{statusLabel(e.status)}</Pill>,
+    },
+    {
+      title: '操作', width: 340, fixed: 'right',
+      render: (_: unknown, e: ExamDTO) => {
+        const st = statusCodeOf(e.status);
+        return (
+          <Space size={0} wrap>
+            <Button type="link" size="small" onClick={() => setModal({ kind: 'preview', exam: e })}>预览</Button>
+            <Button type="link" size="small" onClick={() => onGrading(e)}>
+              阅卷{(e.pending_count ?? 0) > 0 && <Pill tone="warn">{e.pending_count}</Pill>}
+            </Button>
+            <Button type="link" size="small" onClick={() => onResult(e)}>成绩</Button>
+            {st === 0 && (
+              <Button type="link" size="small" onClick={() => act(adminApi.publishExam(e.id).run(), '考试已发布，卷面已冻结')}>发布</Button>
+            )}
+            {st === 2 && (
+              <Popconfirm title="结束考试" okText="结束考试" cancelText="取消" okButtonProps={{ danger: true }}
+                description="结束后考生不能再进入本场；未进入的考生记为缺考。确认结束？"
+                onConfirm={() => act(adminApi.closeExam(e.id).run(), '考试已结束')}>
+                <Button type="link" size="small" danger>结束</Button>
+              </Popconfirm>
+            )}
+            {st === 0 && (
+              <Popconfirm title="删除考试" okText="删除" cancelText="取消" okButtonProps={{ danger: true }}
+                description={`仅草稿可删除。确认删除「${e.name} · ${sessionOf(e)}」？`}
+                onConfirm={() => act(adminApi.deleteExam(e.id).run(), '考试已删除')}>
+                <Button type="link" size="small" danger>删除</Button>
+              </Popconfirm>
+            )}
+            <Button type="link" size="small" onClick={() => setModal({ kind: 'qr', exam: e })}>二维码</Button>
+            <Button type="link" size="small" onClick={() => setModal({ kind: 'roster', exam: e })}>名单</Button>
+            <Button type="link" size="small" onClick={() => setModal({ kind: 'form', exam: e })}>编辑</Button>
+          </Space>
+        );
+      },
+    },
+  ];
+
   return (
     <>
       <div className="page-head">
         <div><h1>考试管理</h1><p>共 {data?.total ?? 0} 场考试 · 名单按场次独立管理</p></div>
         <div className="actions">
-          <input className="search-input" placeholder="搜索考试名称 / 场次" value={kw}
+          <Input allowClear placeholder="搜索考试名称 / 场次" value={kw} style={{ width: 240 }}
             onChange={e => onStateChange({ page: 1, size, kw: e.target.value })} />
-          <button className="btn" onClick={() => setModal({ kind: 'form' })}>新建考试</button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setModal({ kind: 'form' })}>新建考试</Button>
         </div>
       </div>
       <div className="cards">
@@ -55,40 +125,15 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
       </div>
       <div className="panel">
         <div className="panel-head"><b>考试列表</b><span className="muted" style={{ fontSize: 12.5 }}>按开始时间倒序</span></div>
-        {loading && !data ? <Empty>加载中…</Empty> : (
-          <table>
-            <thead><tr><th>考试名称</th><th>场次</th><th>进入时间</th><th>时长</th><th>名单</th><th>已交卷</th><th>状态</th><th>操作</th></tr></thead>
-            <tbody>
-              {(data?.items || []).map(e => {
-                const acts: React.ReactNode[] = [
-                  <button key="pv" className="link" onClick={() => setModal({ kind: 'preview', exam: e })}>预览</button>,
-                  <button key="gr" className="link" onClick={() => onGrading(e)}>阅卷{(e.pending_count ?? 0) > 0 && <span className="tag-warn">{e.pending_count}</span>}</button>,
-                  <button key="rs" className="link" onClick={() => onResult(e)}>成绩</button>,
-                ];
-                const st = statusCodeOf(e.status);
-                if (st === 0) acts.push(<button key="pb" className="link" onClick={() => act(adminApi.publishExam(e.id).run(), '考试已发布，卷面已冻结')}>发布</button>);
-                if (st === 2) acts.push(<button key="cl" className="link" onClick={() => confirmDialog('结束考试', '结束后考生不能再进入本场；未进入的考生记为缺考。确认结束？', () => act(adminApi.closeExam(e.id).run(), '考试已结束'), '结束考试')}>结束</button>);
-                if (st === 0) acts.push(<button key="dl" className="link danger" onClick={() => confirmDialog('删除考试', `仅草稿可删除。确认删除「${e.name} · ${sessionOf(e)}」？`, () => act(adminApi.deleteExam(e.id).run(), '考试已删除'), '删除')}>删除</button>);
-                acts.push(<button key="qr" className="link" onClick={() => setModal({ kind: 'qr', exam: e })}>二维码</button>);
-                acts.push(<button key="ro" className="link" onClick={() => setModal({ kind: 'roster', exam: e })}>名单</button>);
-                acts.push(<button key="ed" className="link" onClick={() => setModal({ kind: 'form', exam: e })}>编辑</button>);
-                return (
-                  <tr key={e.id}>
-                    <td><b>{e.name}</b></td>
-                    <td>{sessionOf(e)}</td>
-                    <td className="mono">{dateOnly(e.earliest || e.earliest_enter_at)} ~ {(e.latest || e.latest_enter_at || '').slice(11)}</td>
-                    <td>{e.duration ?? e.duration_minutes} 分钟</td>
-                    <td className="mono">{e.candidate_count ?? '—'}</td>
-                    <td className="mono">{e.submitted_count ?? '—'}</td>
-                    <td><Pill tone={statusTone(e.status)}>{statusLabel(e.status)}</Pill></td>
-                    <td><div className="row-actions">{acts}</div></td>
-                  </tr>
-                );
-              })}
-              {!data?.items?.length && <tr><td colSpan={8}><Empty>暂无考试</Empty></td></tr>}
-            </tbody>
-          </table>
-        )}
+        <Table<ExamDTO>
+          rowKey={r => String(r.id)}
+          size="middle"
+          loading={loading && !data}
+          dataSource={data?.items || []}
+          columns={columns}
+          pagination={false}
+          locale={{ emptyText: <Empty>暂无考试</Empty> }}
+        />
         <Pager total={data?.total ?? 0} page={page} size={size}
           onPage={p => onStateChange({ page: p, size, kw })}
           onSize={s => onStateChange({ page: 1, size: s, kw })} />
@@ -119,8 +164,8 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
   const [name, setName] = useState(exam?.name || '');
   const [session, setSession] = useState(sessionOf(exam || { session: '' } as ExamDTO));
   const [paperId, setPaperId] = useState(String(exam?.paper_id ?? exam?.paperId ?? papers[0]?.id ?? ''));
-  const [earliest, setEarliest] = useState((exam?.earliest || exam?.earliest_enter_at || '').slice(0, 16));
-  const [latest, setLatest] = useState((exam?.latest || exam?.latest_enter_at || '').slice(0, 16));
+  const [earliest, setEarliest] = useState(exam?.earliest || exam?.earliest_enter_at || '');
+  const [latest, setLatest] = useState(exam?.latest || exam?.latest_enter_at || '');
   const [duration, setDuration] = useState(exam?.duration ?? exam?.duration_minutes ?? 30);
   const [pass, setPass] = useState(exam?.pass ?? ((exam?.pass_score_x100 ?? settings.pass * 100) / 100));
   const [password, setPassword] = useState(exam?.password ?? exam?.unified_password ?? 'exam2026');
@@ -168,10 +213,11 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
 
   function save() {
     if (!name.trim() || !session.trim()) { setErr('考试名称与场次名称必填'); return; }
-    if (!earliest || !latest || earliest >= latest) { setErr('最晚进入时间必须晚于最早进入时间'); return; }
+    const start = parseTime(earliest), end = parseTime(latest);
+    if (!start || !end || !start.isBefore(end)) { setErr('最晚进入时间必须晚于最早进入时间'); return; }
     const body = {
       name, session, paper_id: locked ? (exam?.paper_id ?? exam?.paperId) : paperId,
-      earliest_enter_at: earliest, latest_enter_at: latest, duration_minutes: Number(duration),
+      earliest_enter_at: start.format(TIME_FMT), latest_enter_at: end.format(TIME_FMT), duration_minutes: Number(duration),
       pass_score_x100: Math.round(Number(pass) * 100), unified_password: password, notice,
     };
     const req = exam ? adminApi.updateExam(exam.id, body) : adminApi.createExam(body);
@@ -181,29 +227,73 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
 
   return (
     <Modal wide title={exam ? '编辑考试' : '新建考试'} subtitle="名单需单独导入，名单只在本次考试内有效" onClose={onClose}
-      footer={<><button className="btn sec" onClick={onClose}>取消</button><button className="btn" onClick={save}>保存</button></>}>
-      <div className="form-grid">
-        <Field label="考试名称" full><input value={name} onChange={e => setName(e.target.value)} placeholder="如 2026 年度安全生产培训考试" /></Field>
-        <Field label="场次名称"><input value={session} onChange={e => setSession(e.target.value)} placeholder="如 第 3 场" /></Field>
-        <Field label="关联试卷">
-          <select value={paperId} disabled={locked} onChange={e => setPaperId(e.target.value)}>
-            {papers.map(p => <option key={p.id} value={p.id}>{p.name}（{fmtScore(p.total_score ?? 0)} 分）</option>)}
-          </select>
-          {locked && <div className="hint">考试已开始，卷面已冻结，不能更换试卷</div>}
-        </Field>
-        <Field label="最早进入时间"><input type="datetime-local" value={earliest} onChange={e => setEarliest(e.target.value)} /></Field>
-        <Field label="最晚进入时间"><input type="datetime-local" value={latest} onChange={e => setLatest(e.target.value)} /></Field>
-        <Field label="考试时长（分钟）"><input type="number" min={1} value={duration} onChange={e => setDuration(Number(e.target.value))} /></Field>
-        <Field label="及格线（分）"><input type="number" min={0} value={pass} onChange={e => setPass(Number(e.target.value))} /></Field>
-        <Field label="本场统一密码"><input value={password} onChange={e => setPassword(e.target.value)} /></Field>
-        <Field label="补充须知（可选，每行一条）" full>
-          <textarea value={notice} onChange={e => setNotice(e.target.value)} placeholder="请独立完成，考试过程中请勿切换页面。" />
-        </Field>
-        <div className="field full"><label>系统自动生成的须知（只读，随配置实时重算）</label>
-          <div className="notice-preview"><ol>{noticeItems.map((t, i) => <li key={i}>{t}</li>)}</ol></div>
-        </div>
-      </div>
-      {err && <div className="err-line show">{err}</div>}
+      footer={<Space><Button onClick={onClose}>取消</Button><Button type="primary" onClick={save}>保存</Button></Space>}>
+      <Form layout="vertical" requiredMark={false}>
+        <Row gutter={16}>
+          <Col span={24}>
+            <Form.Item label="考试名称" required>
+              <Input value={name} onChange={e => setName(e.target.value)} placeholder="如 2026 年度安全生产培训考试" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="场次名称" required>
+              <Input value={session} onChange={e => setSession(e.target.value)} placeholder="如 第 3 场" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="关联试卷" required extra={locked ? '考试已开始，卷面已冻结，不能更换试卷' : undefined}>
+              <Select value={paperId} disabled={locked} onChange={setPaperId} placeholder="选择试卷"
+                options={papers.map(p => ({ value: String(p.id), label: `${p.name}（${fmtScore(p.total_score ?? 0)} 分）` }))} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="最早进入时间" required>
+              <DatePicker showTime style={{ width: '100%' }} value={parseTime(earliest)}
+                onChange={d => setEarliest(d ? d.format(TIME_FMT) : '')} placeholder="选择开始进入时间" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="最晚进入时间" required>
+              <DatePicker showTime style={{ width: '100%' }} value={parseTime(latest)}
+                onChange={d => setLatest(d ? d.format(TIME_FMT) : '')} placeholder="选择截止进入时间" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="考试时长（分钟）" required>
+              <InputNumber min={1} value={duration} style={{ width: '100%' }}
+                onChange={v => setDuration(Number(v ?? 0))} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="及格线（分）" required>
+              <InputNumber min={0} value={pass} style={{ width: '100%' }}
+                onChange={v => setPass(Number(v ?? 0))} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="本场统一密码" required>
+              <Input value={password} onChange={e => setPassword(e.target.value)} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="允许考生查分" extra="全站开关，在「系统设置」中统一调整，此处仅展示当前值">
+              <Switch checked={settings.allowQuery} disabled />
+            </Form.Item>
+          </Col>
+          <Col span={24}>
+            <Form.Item label="补充须知（可选，每行一条）">
+              <Input.TextArea rows={3} value={notice} onChange={e => setNotice(e.target.value)}
+                placeholder="请独立完成，考试过程中请勿切换页面。" />
+            </Form.Item>
+          </Col>
+          <Col span={24}>
+            <Form.Item label="系统自动生成的须知（只读，随配置实时重算）">
+              <div className="notice-preview"><ol>{noticeItems.map((t, i) => <li key={i}>{t}</li>)}</ol></div>
+            </Form.Item>
+          </Col>
+        </Row>
+      </Form>
+      {err && <Alert type="error" showIcon title={err} />}
     </Modal>
   );
 }
@@ -218,7 +308,7 @@ function ExamPreview({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) 
   return (
     <Modal wide title={`预览考试 · ${exam.name}`} onClose={onClose}
       subtitle={`${sessionOf(exam)} · ${exam.duration ?? exam.duration_minutes} 分钟 · 及格线 ${exam.pass ?? exam.pass_score_x100} 分 · 考生视角（不含答案）`}
-      footer={<button className="btn" onClick={onClose}>关闭</button>}>
+      footer={<Button onClick={onClose}>关闭</Button>}>
       {err && <Empty>{err}</Empty>}
       {!data && !err && <Empty>加载中…</Empty>}
       {data && <>
@@ -261,14 +351,16 @@ function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
   });
   return (
     <Modal title={`考试二维码 · ${sessionOf(exam)}`} subtitle="扫码进入本场登录页，二维码与场次绑定" onClose={onClose}
-      footer={<><button className="btn sec" onClick={onClose}>关闭</button>
-        <button className="btn" onClick={() => {
+      footer={<Space>
+        <Button onClick={onClose}>关闭</Button>
+        <Button type="primary" onClick={() => {
           try { navigator.clipboard?.writeText(link); } catch { /* ignore */ }
           toast('已复制考试链接：/e/' + ulid);
-        }}>复制链接</button></>}>
+        }}>复制链接</Button>
+      </Space>}>
       <div className="qr-box">
         <div className="qr">{info?.url?.startsWith('blob:')
-          ? <img src={info.url} alt="考试二维码" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          ? <Image src={info.url} alt="考试二维码" width="100%" height="100%" style={{ objectFit: 'contain' }} preview={false} />
           : <div className="qr-grid">{cells}</div>}</div>
         <div style={{ flex: 1, minWidth: 200, fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>
           <div><b style={{ color: 'var(--ink)' }}>{exam.name}</b></div>
@@ -282,7 +374,7 @@ function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
   );
 }
 
-/** 名单弹窗：手动添加 / 模拟导入 / 复制历史名单 / 移除 / 补考 / 跳阅卷 */
+/** 名单弹窗：手动添加 / Excel 导入 / 复制历史名单 / 移除 / 补考 / 跳阅卷 */
 function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose: () => void; onGotoGrading: () => void }) {
   const [list, setList] = useState<CandidateDTO[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
@@ -297,44 +389,105 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
     refresh();
   }).catch((e: any) => toast(e.message || '操作失败'));
 
+  const columns: TableColumnsType<CandidateDTO> = [
+    { title: '姓名', width: 110, render: (_: unknown, c: CandidateDTO) => <b>{c.name}</b> },
+    { title: '账号', width: 120, render: (_: unknown, c: CandidateDTO) => <span className="mono">{c.account}</span> },
+    { title: '部门', width: 140, render: (_: unknown, c: CandidateDTO) => c.dept || '—' },
+    {
+      title: '状态', width: 100,
+      render: (_: unknown, c: CandidateDTO) => {
+        const has = c.has_sheet || c.sheet_status;
+        const graded = c.sheet_status === 'graded' || c.sheet_status === 'archived';
+        return !has ? <Pill tone="gray">未参加</Pill> : graded ? <Pill tone="ok">已出分</Pill> : <Pill tone="warn">待阅卷</Pill>;
+      },
+    },
+    {
+      title: '操作', width: 200,
+      render: (_: unknown, c: CandidateDTO) => {
+        const has = c.has_sheet || c.sheet_status;
+        const graded = c.sheet_status === 'graded' || c.sheet_status === 'archived';
+        return (
+          <Space size={0} wrap>
+            {has && <Button type="link" size="small" onClick={onGotoGrading}>{graded ? '查看答卷' : '阅卷'}</Button>}
+            {has && (
+              <Popconfirm title="开放补考" okText="确认" cancelText="取消"
+                description={`确认作废 ${c.name} 的旧答卷并开放补考？`}
+                onConfirm={() => act(adminApi.retakeCandidate(exam.id, c.id).run(), '已开放补考，该考生可重新进入')}>
+                <Button type="link" size="small">开放补考</Button>
+              </Popconfirm>
+            )}
+            <Popconfirm title="移除考生" okText="移除" cancelText="取消" okButtonProps={{ danger: true }}
+              description={`确认从本场移除 ${c.name}？`}
+              onConfirm={() => act(adminApi.deleteCandidate(exam.id, c.id).run(), '已移除')}>
+              <Button type="link" size="small" danger>移除</Button>
+            </Popconfirm>
+          </Space>
+        );
+      },
+    },
+  ];
+
   return (
     <>
       <Modal wide title={`本场名单 · ${sessionOf(exam)}`} subtitle="名单属于单场考试：账号只在本场有效" onClose={onClose}
-        footer={<button className="btn" onClick={onClose}>完成</button>}>
-        <div className="toolbar flush">
-          <button className="btn sm" onClick={() => setModal({ kind: 'add' })}>手动添加</button>
-          <button className="btn sm sec" onClick={() => setModal({ kind: 'import' })}>导入 Excel</button>
-          <button className="btn sm sec" onClick={() => setModal({ kind: 'copy' })}>复制历史名单</button>
+        footer={<Button type="primary" onClick={onClose}>完成</Button>}>
+        <Space style={{ marginBottom: 12 }} wrap>
+          <Button size="small" onClick={() => setModal({ kind: 'add' })}>手动添加</Button>
+          <Button size="small" icon={<UploadOutlined />} onClick={() => setModal({ kind: 'import' })}>导入 Excel</Button>
+          <Button size="small" onClick={() => setModal({ kind: 'copy' })}>复制历史名单</Button>
           <span className="muted" style={{ fontSize: 12 }}>名单共 {list.length} 人 · 仅在本场有效</span>
-        </div>
-        <table>
-          <thead><tr><th>姓名</th><th>账号</th><th>部门</th><th>状态</th><th>操作</th></tr></thead>
-          <tbody>
-            {list.map(c => {
-              const has = c.has_sheet || c.sheet_status;
-              const graded = c.sheet_status === 'graded' || c.sheet_status === 'archived';
-              return <tr key={c.id}>
-                <td><b>{c.name}</b></td><td className="mono">{c.account}</td><td>{c.dept || '—'}</td>
-                <td>{!has ? <Pill tone="gray">未参加</Pill> : graded ? <Pill tone="ok">已出分</Pill> : <Pill tone="warn">待阅卷</Pill>}</td>
-                <td><div className="row-actions">
-                  {has && <button className="link" onClick={onGotoGrading}>{graded ? '查看答卷' : '阅卷'}</button>}
-                  {has && <button className="link" onClick={() => confirmDialog('开放补考', `确认作废 ${c.name} 的旧答卷并开放补考？`, () => act(adminApi.retakeCandidate(exam.id, c.id).run(), '已开放补考，该考生可重新进入'))}>开放补考</button>}
-                  <button className="link danger" onClick={() => confirmDialog('移除考生', `确认从本场移除 ${c.name}？`, () => act(adminApi.deleteCandidate(exam.id, c.id).run(), '已移除'))}>移除</button>
-                </div></td>
-              </tr>;
-            })}
-            {!list.length && <tr><td colSpan={5}><Empty>名单为空，请导入</Empty></td></tr>}
-          </tbody>
-        </table>
+        </Space>
+        <Table<CandidateDTO>
+          rowKey={r => String(r.id)}
+          size="small"
+          dataSource={list}
+          columns={columns}
+          pagination={false}
+          scroll={{ y: 360 }}
+          locale={{ emptyText: <Empty>名单为空，请导入</Empty> }}
+        />
       </Modal>
       {modal?.kind === 'add' && <AddCandidate exam={exam} onClose={() => setModal(null)} onSaved={(msg) => act(Promise.resolve(null), msg)} />}
-      {modal?.kind === 'import' && <Modal title="模拟导入名单" subtitle="按内置样本模拟 Excel 导入，账号去重" onClose={() => setModal(null)}
-        footer={<><button className="btn sec" onClick={() => setModal(null)}>取消</button>
-          <button className="btn" onClick={() => act(adminApi.importCandidates(exam.id).run(), '导入完成')}>导入样本</button></>}>
-        <p style={{ fontSize: 13.5, color: '#5b6577', lineHeight: 1.8 }}>将导入：陈静(A004)、刘洋(A005)、张伟(A001)。已存在的账号自动跳过，不影响原有人员。</p>
-      </Modal>}
+      {modal?.kind === 'import' && <ImportRoster exam={exam} onClose={() => setModal(null)}
+        onDone={(d) => act(Promise.resolve(d), '导入完成')} />}
       {modal?.kind === 'copy' && <CopyPicker exam={exam} onClose={() => setModal(null)} onCopied={(msg) => act(Promise.resolve(null), msg, false)} />}
     </>
+  );
+}
+
+/** 名单导入：选择 Excel 后调用现有上传接口（账号去重由后端处理） */
+function ImportRoster({ exam, onClose, onDone }: {
+  exam: ExamDTO; onClose: () => void; onDone: (result: any) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [fileList, setFileList] = useState<UploadFile[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  function submit() {
+    if (!file) { setErr('请选择 Excel 文件'); return; }
+    setBusy(true);
+    adminApi.importCandidates(exam.id, file).run()
+      .then((d: any) => onDone(d))
+      .catch((e: any) => setErr(e.message || '导入失败'))
+      .finally(() => setBusy(false));
+  }
+  return (
+    <Modal title="导入名单" subtitle="按账号去重，已存在的账号自动跳过" onClose={onClose}
+      footer={<Space><Button onClick={onClose}>取消</Button>
+        <Button type="primary" loading={busy} onClick={submit}>导入</Button></Space>}>
+      <Upload.Dragger
+        accept=".xlsx,.xls"
+        maxCount={1}
+        fileList={fileList}
+        beforeUpload={(f) => { setFile(f); setFileList([{ uid: f.name, name: f.name, status: 'done' } as UploadFile]); return false; }}
+        onRemove={() => { setFile(null); setFileList([]); }}
+      >
+        <p className="ant-upload-drag-icon"><UploadOutlined /></p>
+        <p className="ant-upload-text">点击或拖拽 Excel 文件到此处</p>
+        <p className="ant-upload-hint">表头包含姓名、账号、部门三列；已存在的账号自动跳过</p>
+      </Upload.Dragger>
+      {err && <Alert style={{ marginTop: 12 }} type="error" showIcon title={err} />}
+    </Modal>
   );
 }
 
@@ -344,35 +497,61 @@ function AddCandidate({ exam, onClose, onSaved }: { exam: ExamDTO; onClose: () =
   const [dept, setDept] = useState('');
   const [err, setErr] = useState('');
   return <Modal title="手动添加考生" onClose={onClose}
-    footer={<><button className="btn sec" onClick={onClose}>取消</button>
-      <button className="btn" onClick={() => {
+    footer={<Space><Button onClick={onClose}>取消</Button>
+      <Button type="primary" onClick={() => {
         if (!name.trim() || !account.trim()) { setErr('姓名与账号必填'); return; }
         adminApi.addCandidate(exam.id, { name, account, dept }).run().then(() => { onClose(); onSaved('已添加 ' + name); })
           .catch((e: any) => setErr(e.message || '添加失败'));
-      }}>添加</button></>}>
-    <div className="form-grid">
-      <Field label="姓名"><input value={name} onChange={e => setName(e.target.value)} /></Field>
-      <Field label="账号（本场唯一）"><input value={account} onChange={e => setAccount(e.target.value)} /></Field>
-      <Field label="部门" full><input value={dept} onChange={e => setDept(e.target.value)} placeholder="可留空" /></Field>
-    </div>
-    {err && <div className="err-line show">{err}</div>}
+      }}>添加</Button></Space>}>
+    <Form layout="vertical" requiredMark={false}>
+      <Row gutter={16}>
+        <Col span={12}>
+          <Form.Item label="姓名" required>
+            <Input value={name} onChange={e => setName(e.target.value)} />
+          </Form.Item>
+        </Col>
+        <Col span={12}>
+          <Form.Item label="账号（本场唯一）" required>
+            <Input value={account} onChange={e => setAccount(e.target.value)} />
+          </Form.Item>
+        </Col>
+        <Col span={24}>
+          <Form.Item label="部门">
+            <Input value={dept} onChange={e => setDept(e.target.value)} placeholder="可留空" />
+          </Form.Item>
+        </Col>
+      </Row>
+    </Form>
+    {err && <Alert type="error" showIcon title={err} />}
   </Modal>;
 }
 
 function CopyPicker({ exam, onClose, onCopied }: { exam: ExamDTO; onClose: () => void; onCopied: (msg: string) => void }) {
   const [list, setList] = useState<CopyableExamDTO[]>([]);
   useEffect(() => { adminApi.copyableExams(exam.id).run().then(setList).catch(() => {}); }, [exam.id]);
-  return <Modal title="复制历史名单" subtitle="只列出同名且开始时间早于本场的场次，最近的在前" onClose={onClose}
-    footer={<button className="btn sec" onClick={onClose}>取消</button>}>
-    {list.length ? <table>
-      <thead><tr><th>场次</th><th>开始时间</th><th>名单</th><th>状态</th><th>操作</th></tr></thead>
-      <tbody>{list.map(x => <tr key={x.id}>
-        <td><b>{x.session_name}</b></td><td className="mono">{dateOnly(x.earliest_enter_at)}</td>
-        <td className="mono">{x.candidate_count} 人</td><td><Pill tone={statusTone(x.status)}>{statusLabel(x.status)}</Pill></td>
-        <td><button className="link" onClick={() => adminApi.copyCandidates(exam.id, { source_exam_id: x.id, from_exam_id: x.id }).run()
+  const columns: TableColumnsType<CopyableExamDTO> = [
+    { title: '场次', width: 140, render: (_: unknown, x: CopyableExamDTO) => <b>{x.session_name}</b> },
+    { title: '开始时间', width: 160, render: (_: unknown, x: CopyableExamDTO) => <span className="mono">{dateOnly(x.earliest_enter_at)}</span> },
+    { title: '名单', width: 90, render: (_: unknown, x: CopyableExamDTO) => <span className="mono">{x.candidate_count} 人</span> },
+    { title: '状态', width: 100, render: (_: unknown, x: CopyableExamDTO) => <Pill tone={statusTone(x.status)}>{statusLabel(x.status)}</Pill> },
+    {
+      title: '操作', width: 120,
+      render: (_: unknown, x: CopyableExamDTO) => (
+        <Button type="link" size="small" onClick={() => adminApi.copyCandidates(exam.id, { source_exam_id: x.id, from_exam_id: x.id }).run()
           .then((d: any) => { onClose(); onCopied(`已从 ${x.session_name} 复制 ${d.imported} 人${d.skipped ? `，跳过重复 ${d.skipped} 人` : ''}`); })
-          .catch((e: any) => toast(e.message || '复制失败'))}>复制这批人</button></td>
-      </tr>)}</tbody>
-    </table> : <Empty>没有同一考试的历史场次可复制</Empty>}
+          .catch((e: any) => toast(e.message || '复制失败'))}>复制这批人</Button>
+      ),
+    },
+  ];
+  return <Modal title="复制历史名单" subtitle="只列出同名且开始时间早于本场的场次，最近的在前" onClose={onClose}
+    footer={<Button onClick={onClose}>取消</Button>}>
+    <Table<CopyableExamDTO>
+      rowKey={r => String(r.id)}
+      size="small"
+      dataSource={list}
+      columns={columns}
+      pagination={false}
+      locale={{ emptyText: <Empty>没有同一考试的历史场次可复制</Empty> }}
+    />
   </Modal>;
 }
