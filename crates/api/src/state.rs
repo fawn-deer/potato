@@ -46,8 +46,6 @@ pub struct AppState {
     pub queue: ScoreQueue,
     /// 运行配置。
     pub config: Arc<AppConfig>,
-    /// 考试对外标识校验集合的占位字段，保留扩展能力。
-    pub _unused: (),
 }
 
 impl AppState {
@@ -63,7 +61,6 @@ impl AppState {
             store,
             queue,
             config: Arc::new(config),
-            _unused: (),
         }
     }
 

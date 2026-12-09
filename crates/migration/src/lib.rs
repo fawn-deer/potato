@@ -11,7 +11,87 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(MigrationInit)]
+        vec![Box::new(MigrationInit), Box::new(MigrationQuestionPublicId)]
+    }
+}
+
+/// 为题目表增加对外 ULID 列，并为已有题目回填稳定标识。
+pub struct MigrationQuestionPublicId;
+
+impl MigrationName for MigrationQuestionPublicId {
+    fn name(&self) -> &str {
+        "m20261209_000002_question_public_id"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for MigrationQuestionPublicId {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if !manager.has_column("question", "public_id").await? {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Question::Table)
+                        .add_column(
+                            ColumnDef::new(Question::PublicId)
+                                .string()
+                                .not_null()
+                                .default(""),
+                        )
+                        .to_owned(),
+                )
+                .await?;
+        }
+        let mut select = sea_query::Query::select();
+        select
+            .column(Question::Id)
+            .column(Question::PublicId)
+            .from(Question::Table);
+        let rows = manager.get_connection().query_all(&select).await?;
+        for row in rows {
+            let id: i32 = row.try_get("", "id")?;
+            let current: String = row.try_get("", "public_id")?;
+            if !current.is_empty() {
+                continue;
+            }
+            let ulid = ulid::Ulid::generate().to_string();
+            let mut stmt = sea_query::Query::update();
+            stmt.table(Question::Table)
+                .value(Question::PublicId, ulid)
+                .and_where(sea_query::Expr::col(Question::Id).eq(id));
+            manager.execute(stmt).await?;
+        }
+        manager
+            .create_index(
+                Index::create()
+                    .name("uq_question_public_id")
+                    .table(Question::Table)
+                    .col(Question::PublicId)
+                    .unique()
+                    .to_owned(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_index(
+                Index::drop()
+                    .name("uq_question_public_id")
+                    .table(Question::Table)
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Question::Table)
+                    .drop_column(Question::PublicId)
+                    .to_owned(),
+            )
+            .await?;
+        Ok(())
     }
 }
 
@@ -90,6 +170,7 @@ pub fn schema_statements() -> Vec<TableCreateStatement> {
             .table(Question::Table)
             .if_not_exists()
             .col(ColumnDef::new(Question::Id).integer().not_null().primary_key())
+            .col(ColumnDef::new(Question::PublicId).string().not_null().default(""))
             .col(ColumnDef::new(Question::BankId).integer().not_null())
             .col(ColumnDef::new(Question::Type).string().not_null())
             .col(ColumnDef::new(Question::Stem).string().not_null())
@@ -289,6 +370,7 @@ enum QuestionBank {
 enum Question {
     Table,
     Id,
+    PublicId,
     BankId,
     #[sea_orm(iden = "type")]
     Type,
@@ -333,7 +415,6 @@ enum PaperPart {
     AdhocSnapshot,
     ScoreX100,
     BankId,
-    #[sea_orm(iden = "type")]
     QuestionType,
     Difficulty,
     Count,

@@ -53,6 +53,7 @@ pub async fn entry(
         session_name: exam.session_name,
         duration_minutes: exam.duration_minutes,
         notices: build_notice_items(&input),
+        status: crate::dto::ExamStatusDto::from_code(exam.status.code()),
     })
 }
 
@@ -74,18 +75,37 @@ pub async fn login(
     Json(body): Json<ExamLoginRequest>,
 ) -> ApiResult<ExamLoginDto> {
     let exam = find_exam_by_ulid(&state, &body.public_id).await?;
-    if exam.status == potato_entity::enums::ExamStatus::Draft || exam.status == potato_entity::enums::ExamStatus::Ended {
-        return Err(AppError::Conflict("本场考试未开放或已结束".into()).into());
-    }
-    let earliest = repos::parse_rfc3339(&exam.earliest_enter_at)?;
-    let latest = repos::parse_rfc3339(&exam.latest_enter_at)?;
-    can_enter(&now(), &earliest, &latest)?;
-
     let candidate = repos::exam::find_candidate(&state.db, exam.id, &body.account)
         .await?
         .filter(|c| c.status == potato_entity::enums::RecordStatus::Enabled)
         .ok_or_else(|| AppError::NotFound("考生不在本场名单".into()))?;
     crate::handler::admin::general::verify_password(&body.password, &exam.unified_password_hash)?;
+
+    let existing = repos::sheet::find_sheet(&state.db, exam.id, candidate.id).await?;
+    if let Some(sheet) = existing.as_ref().filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS) {
+        let sid = repos::new_ulid();
+        let session = crate::state::CandidateSession {
+            candidate_id: candidate.id,
+            exam_id: exam.id,
+            attempt_id: sheet.public_id.clone(),
+        };
+        let ttl = Duration::from_secs((exam.duration_minutes as u64 + 10) * 60);
+        state.put_candidate_session(&sid, &session, ttl).await?;
+        return into_json(ExamLoginDto {
+            sid,
+            attempt_id: Some(sheet.public_id.clone()),
+            finished: true,
+        });
+    }
+
+    if exam.status == potato_entity::enums::ExamStatus::Draft
+        || exam.status == potato_entity::enums::ExamStatus::Ended
+    {
+        return Err(AppError::Conflict("本场考试未开放或已结束".into()).into());
+    }
+    let earliest = repos::parse_rfc3339(&exam.earliest_enter_at)?;
+    let latest = repos::parse_rfc3339(&exam.latest_enter_at)?;
+    can_enter(&now(), &earliest, &latest)?;
 
     let sheet = repos::sheet::start_or_get_sheet(&state.db, &exam, &candidate).await?;
     let finished = sheet.is_none();
@@ -152,7 +172,7 @@ fn ensure_sheet_owner(
 }
 
 /// 试卷快照（不含答案与解析）。
-pub async fn paper(State(state): State<AppState>, candidate: Candidate) -> ApiResult<serde_json::Value> {
+pub async fn paper(State(state): State<AppState>, candidate: Candidate) -> ApiResult<crate::dto::PaperDto> {
     let session = &candidate.0;
     let exam = repos::exam::find_by_id(&state.db, session.exam_id)
         .await?
@@ -164,14 +184,34 @@ pub async fn paper(State(state): State<AppState>, candidate: Candidate) -> ApiRe
     let snapshot: Vec<potato_core::sampling::FrozenQuestion> =
         serde_json::from_str(&sheet.paper_snapshot)
             .map_err(|_| AppError::Internal("答卷快照非法".into()))?;
-    let public: Vec<_> = snapshot.iter().map(to_public).collect();
-    into_json(serde_json::json!({
-        "items": public,
-        "shuffle_questions": exam.paper_template.as_deref()
+    let items_db = repos::sheet::items_of(&state.db, sheet.id).await?;
+    let item_by_index = |index: usize| -> String {
+        items_db.get(index).map(|i| i.public_id.clone()).unwrap_or_default()
+    };
+    let public: Vec<crate::dto::PaperItemDto> = snapshot
+        .iter()
+        .enumerate()
+        .map(|(index, q)| {
+            let view = to_public(q);
+            crate::dto::PaperItemDto {
+                public_id: view.public_id,
+                item_public_id: item_by_index(index),
+                qtype: view.qtype,
+                stem: view.stem,
+                options: view.options,
+                score_x100: view.score_x100,
+            }
+        })
+        .collect();
+    into_json(crate::dto::PaperDto {
+        items: public,
+        shuffle_questions: exam
+            .paper_template
+            .as_deref()
             .and_then(|s| serde_json::from_str::<potato_core::sampling::FrozenPaper>(s).ok())
             .map(|p| p.shuffle_questions)
             .unwrap_or(false),
-    }))
+    })
 }
 
 /// 保存答案。
@@ -211,7 +251,22 @@ pub async fn record_event(
     if sheet.candidate_id != session.candidate_id || sheet.exam_id != session.exam_id {
         return Err(AppError::NotFound("答卷不存在".into()).into());
     }
-    repos::sheet::record_event(&state.db, sheet.id, body.event_type.as_str(), body.detail.as_deref()).await?;
+    let detail = body.detail.as_deref();
+    let event_type = body.event_type;
+    if event_type == crate::dto::EventTypeDto::SwitchScreen {
+        let count = repos::sheet::switch_count(&state.db, sheet.id).await?;
+        let threshold = state.config.exam.switch_warn_threshold;
+        if threshold > 0 && count as i64 + 1 >= threshold {
+            let warning = format!("切屏次数达到提醒阈值（{count}/{threshold}）");
+            let merged = match detail {
+                Some(d) if !d.is_empty() => format!("{d}；{warning}"),
+                _ => warning,
+            };
+            repos::sheet::record_event(&state.db, sheet.id, event_type.as_str(), Some(&merged)).await?;
+            return Ok(Json(potato_types::ApiEnvelope::ok_empty()));
+        }
+    }
+    repos::sheet::record_event(&state.db, sheet.id, event_type.as_str(), detail).await?;
     Ok(Json(potato_types::ApiEnvelope::ok_empty()))
 }
 
@@ -228,8 +283,8 @@ pub async fn submit(
         return Err(AppError::NotFound("答卷不存在".into()).into());
     }
     let changed = repos::sheet::submit(&state.db, sheet.id, "manual").await?;
-    repos::sheet::record_event(&state.db, sheet.id, "submit", None).await?;
     if changed {
+        repos::sheet::record_event(&state.db, sheet.id, "submit", None).await?;
         state.enqueue_score(sheet.id).await?;
     }
     into_json(SubmitDto { submitted: true })

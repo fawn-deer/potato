@@ -3,7 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
-use potato_core::sampling::{preview_paper, validate_paper};
+use potato_core::sampling::{preview_paper, validate_paper, QuestionType};
 use potato_db::repos;
 use potato_entity::paper;
 
@@ -18,12 +18,14 @@ pub async fn list_papers(
     _admin: Admin,
     Query(query): Query<PageQuery>,
 ) -> ApiResult<potato_types::Page<paper::Model>> {
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
     let (items, total) = repos::paper::list(&state.db, query.page, query.page_size).await?;
+    let page = repos::clamp_page(page, total, page_size);
     Ok(Json(potato_types::ok(potato_types::Page::new(
         items,
         total,
-        query.page.max(1),
-        if query.page_size == 0 { 10 } else { query.page_size },
+        page,
+        page_size,
     ))))
 }
 
@@ -114,7 +116,7 @@ pub struct CheckDto {
     /// 失败原因，通过时为空。
     pub reason: Option<String>,
     /// 题量统计，键为题型。
-    pub counts: std::collections::HashMap<String, i64>,
+    pub counts: std::collections::HashMap<QuestionType, i64>,
     /// 卷面总分，单位百分之一分。
     pub total_score_x100: i64,
     /// 题目总数。
@@ -133,11 +135,7 @@ pub async fn check_paper(
     into_json(CheckDto {
         valid: result.is_ok(),
         reason: result.err().map(|e| e.message()),
-        counts: stat
-            .counts
-            .into_iter()
-            .map(|(k, v)| (k.as_str().to_owned(), v))
-            .collect(),
+        counts: stat.counts,
         total_score_x100: stat.total_score_x100,
         total_count: stat.total_count,
     })
@@ -152,20 +150,6 @@ pub async fn preview_paper_paper(
     let frozen = repos::paper::freeze(&state.db, id).await?;
     let preview = preview_paper(&frozen);
     into_json(preview)
-}
-
-/// 校验组卷请求体（保存前调用，由前端传入完整试卷）。
-pub async fn check_paper_body(
-    _admin: Admin,
-    Json(_body): Json<PaperRequest>,
-) -> ApiResult<CheckDto> {
-    into_json(CheckDto {
-        valid: true,
-        reason: None,
-        counts: std::collections::HashMap::new(),
-        total_score_x100: 0,
-        total_count: 0,
-    })
 }
 
 /// 试卷预览查询参数。

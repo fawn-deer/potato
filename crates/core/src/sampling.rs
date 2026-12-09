@@ -225,6 +225,9 @@ string_enum!(MultiScoreStrategy, MultiScoreStrategy::NoPartial);
 pub struct FrozenQuestion {
     /// 对外标识，26 位 ULID。
     pub public_id: String,
+    /// 题库题目的自增 ID；自建题为空。
+    #[serde(default)]
+    pub question_id: Option<i32>,
     /// 题目类型。
     pub qtype: QuestionType,
     /// 题干文本。
@@ -661,6 +664,7 @@ mod tests {
     fn q(qtype: QuestionType, label: &str) -> FrozenQuestion {
         FrozenQuestion {
             public_id: format!("q-{}", label),
+            question_id: None,
             qtype,
             stem: format!("题干 {}", label),
             options: vec![

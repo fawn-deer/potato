@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { examApi, getApiMode, setApiMode } from '../shared/api';
-import { clearExamLocal, getExamLocal, setExamLocal } from '../shared/session';
+import { clearExamLocal, getExamLocal, setCandSid, setExamLocal } from '../shared/session';
 import type { ExamEntryDTO, ExamSessionDTO, ExamPaperQuestion, ExamResultDTO } from '../shared/types';
 import { TYPE_LABEL } from '../shared/types';
 import { fmtClock, fmtDuration, fmtScore } from '../shared/format';
@@ -40,7 +40,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     if (!ulid) { setStep('noexam'); return; }
     examApi.entry(ulid).run().then(d => {
       setEntry(d);
-      setNoticeItems(d.notice_items || []);
+      setNoticeItems(d.notices || d.notice_items || []);
       setStep('login');
     }).catch((e: any) => setErr(e.message || '考试链接无效'));
   }, [ulid]);
@@ -50,14 +50,14 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     const onVis = () => {
       if (document.hidden && step === 'answering') {
         setSwitches(s => s + 1);
-        examApi.event('switch', 'visibilitychange').run().catch(() => {});
+        examApi.event('switch_screen', 'visibilitychange').run().catch(() => {});
         toast('检测到离开考试页面，已记录（请勿切换页面）');
       }
     };
     const onFs = () => {
       if (!document.fullscreenElement && step === 'answering') {
         setSwitches(s => s + 1);
-        examApi.event('switch', 'fullscreenchange').run().catch(() => {});
+        examApi.event('exit_fullscreen', 'fullscreenchange').run().catch(() => {});
         toast('检测到退出全屏，已记录');
       }
     };
@@ -75,7 +75,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
       const next = Math.max(0, remainRef.current - 1);
       setRemain(next); remainRef.current = next;
       if (tick++ % 30 === 0 && session) {
-        examApi.session().run().then(s => { setRemain(s.remaining_seconds); remainRef.current = s.remaining_seconds; }).catch(() => {});
+        examApi.session().run().then(s => { setRemain(s.remaining_seconds ?? 0); remainRef.current = s.remaining_seconds ?? 0; }).catch(() => {});
       }
       if (next <= 0) {
         if (timerRef.current) clearInterval(timerRef.current);
@@ -84,7 +84,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
       }
     }, 1000);
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [step, session?.answer_sheet_public_id]);
+  }, [step, session?.attempt_id ?? session?.answer_sheet_public_id]);
 
   function stopTimer() { if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; } }
 
@@ -92,15 +92,17 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     setErr('');
     if (!account.trim() || !password) { setErr('请输入账号与密码'); return; }
     const local = getExamLocal();
-    examApi.login({ public_id: ulid, account: account.trim(), password, attempt_id: local?.attemptId } as any).run()
+    examApi.login({ public_id: ulid, account: account.trim(), password, attempt_id: local?.attemptId }).run()
       .then(s => {
+        if (s.sid) setCandSid(s.sid);
         setSession(s); setSwitches(s.switches || 0);
         if (s.finished) {
           examApi.result().run().then(r => { setResult(r); setStep('result'); }).catch(() => setStep('result'));
           return;
         }
+        const attemptId = s.attempt_id ?? s.answer_sheet_public_id ?? '';
         // 续答：本地 attemptId 匹配则恢复
-        if (local && local.examUlid === ulid && s.answer_sheet_public_id === local.attemptId) {
+        if (local && local.examUlid === ulid && attemptId === local.attemptId) {
           setMarked(local.marked || {}); setIdx(local.idx || 0);
           loadPaper(true);
         } else {
@@ -111,13 +113,16 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   }
 
   function loadPaper(restore: boolean) {
-    examApi.paper().run().then(qs => {
+    examApi.paper().run().then(d => {
+      const qs = (d.items || []).map(q => ({ ...q, score: q.score_x100 != null ? q.score_x100 / 100 : (q.score ?? 0) }));
       setQuestions(qs);
       examApi.session().run().then(s => {
-        setRemain(s.remaining_seconds); remainRef.current = s.remaining_seconds;
+        setSession(s);
+        setRemain(s.remaining_seconds ?? 0); remainRef.current = s.remaining_seconds ?? 0;
+        if (s.answers) setAnswers(s.answers);
         if (restore) {
           const local = getExamLocal();
-          if (local) { setAnswers((local as any).answers || {}); setMarked(local.marked || {}); setIdx(local.idx || 0); }
+          if (local) { setAnswers((local as any).answers || s.answers || {}); setMarked(local.marked || {}); setIdx(local.idx || 0); }
         }
       }).catch(() => {});
       setStep('answering');
@@ -125,13 +130,13 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   }
 
   function startExam() {
-    const attemptId = session?.answer_sheet_public_id || getExamLocal()?.attemptId || '';
+    const attemptId = session?.attempt_id || session?.answer_sheet_public_id || getExamLocal()?.attemptId || '';
     setExamLocal({ examUlid: ulid, attemptId, account });
     loadPaper(false);
   }
 
   function saveProgress() {
-    setExamLocal({ examUlid: ulid, attemptId: session?.answer_sheet_public_id || '', account, marked, idx, answers });
+    setExamLocal({ examUlid: ulid, attemptId: session?.attempt_id || session?.answer_sheet_public_id || '', account, marked, idx, answers });
   }
 
   function answer(q: ExamPaperQuestion, value: string[] | string) {
@@ -149,7 +154,8 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     stopTimer(); setSubmitType(type); setStep('submitting');
     examApi.submit().run().then(() => {
       const local = getExamLocal();
-      setExamLocal({ examUlid: ulid, attemptId: session?.answer_sheet_public_id || local?.attemptId || '', account, ...(local || {}) });
+      const attemptId = session?.attempt_id || session?.answer_sheet_public_id || local?.attemptId || '';
+      setExamLocal({ examUlid: ulid, attemptId, account, ...(local || {}) });
       let tries = 0;
       const poll = () => {
         examApi.result().run().then(r => {
@@ -188,7 +194,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           {step === 'login' && <div className="login-wrap">
             <div className="login-logo">考</div>
             <h2>考生登录</h2>
-            <p className="sub">{entry?.session_name} · {entry?.name}</p>
+            <p className="sub">{entry?.session_name} · {entry?.exam_name || entry?.name}</p>
             <div className="field-lg"><label>账号</label><input value={account} onChange={e => setAccount(e.target.value)} placeholder="请输入账号" /></div>
             <div className="field-lg"><label>本场统一密码</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="请输入密码" /></div>
             <button className="btn btn-block" onClick={doLogin}>登录并进入考试</button>
@@ -198,7 +204,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             </p>
           </div>}
           {step === 'notice' && <div>
-            <div className="h5-head"><div className="t">{entry?.name}</div><div className="s">{entry?.session_name} · {entry?.duration_minutes} 分钟 · 及格线 {entry?.pass_score} 分</div></div>
+            <div className="h5-head"><div className="t">{entry?.exam_name || entry?.name}</div><div className="s">{entry?.session_name} · {entry?.duration_minutes} 分钟 · 及格线 {entry?.pass_score} 分</div></div>
             <div className="notice">
               <h3>考试须知</h3>
               <ol>{noticeItems.map((t, i) => <li key={i}>{t}</li>)}</ol>
@@ -208,7 +214,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           </div>}
           {step === 'answering' && cur && <div>
             <div className="h5-head">
-              <div className="t">{entry?.name || session?.exam_name}</div><div className="s">{entry?.session_name || session?.session_name}{switches > 0 ? ` · 切屏 ${switches} 次` : ''}</div>
+              <div className="t">{entry?.exam_name || entry?.name || session?.exam_name}</div><div className="s">{entry?.session_name || session?.session_name}{switches > 0 ? ` · 切屏 ${switches} 次` : ''}</div>
               <div className="timer-row">
                 <span className={'timer' + (remain <= 300 ? ' low' : '')}>{fmtClock(remain)}</span>
                 <span className="prog">已答 {answeredCount} / {questions.length} · 第 {idx + 1} 题</span>
@@ -224,17 +230,17 @@ export function ExamApp({ publicId }: { publicId?: string }) {
                 </>
                 : (cur.options || []).map(o => {
                   const val = answers[cur.item_public_id];
-                  const on = Array.isArray(val) && val.includes(o.k);
-                  return <div key={o.k} className={'opt' + ((cur.type || cur.qtype) === 'multiple' ? ' multi' : '') + (on ? ' on' : '')}
+                  const on = Array.isArray(val) && val.includes(o.label || o.k || '');
+                  return <div key={o.label || o.k} className={'opt' + ((cur.type || cur.qtype) === 'multiple' ? ' multi' : '') + (on ? ' on' : '')}
                     onClick={() => {
                       if ((cur.type || cur.qtype) === 'multiple') {
                         const curArr = Array.isArray(val) ? val.slice() : [];
-                        const i = curArr.indexOf(o.k);
-                        if (i >= 0) curArr.splice(i, 1); else curArr.push(o.k);
+                        const i = curArr.indexOf(o.label || o.k || '');
+                        if (i >= 0) curArr.splice(i, 1); else curArr.push(o.label || o.k || '');
                         answer(cur, curArr);
-                      } else answer(cur, [o.k]);
+                      } else answer(cur, [o.label || o.k || '']);
                     }}>
-                    <span className="bx">✓</span><span><b style={{ marginRight: 6 }}>{o.k}</b>{o.content}</span>
+                    <span className="bx">✓</span><span><b style={{ marginRight: 6 }}>{o.label || o.k}</b>{o.content}</span>
                   </div>;
                 })}
             </div>

@@ -7,7 +7,7 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
-use super::{map_err, now_rfc3339, pagination};
+use super::{map_err, new_ulid, now_rfc3339, pagination};
 
 /// 题目 + 选项组合视图。
 #[derive(Debug, Clone, serde::Serialize)]
@@ -160,6 +160,7 @@ pub async fn create(db: &DatabaseConnection, new: NewQuestion) -> AppResult<Ques
     }
     let txn = db.begin().await.map_err(map_err)?;
     let q = question::ActiveModel {
+        public_id: Set(new_ulid()),
         bank_id: Set(new.bank_id),
         r#type: Set(new.qtype),
         stem: Set(new.stem),
@@ -254,6 +255,24 @@ pub async fn delete(db: &DatabaseConnection, id: i32) -> AppResult<()> {
         .map_err(map_err)?;
     txn.commit().await.map_err(map_err)?;
     Ok(())
+}
+
+/// 按 ID 列表读取题目及选项，用于导出。
+pub async fn list_by_ids(
+    db: &DatabaseConnection,
+    bank_id: Option<i32>,
+) -> AppResult<Vec<QuestionWithOptions>> {
+    let mut q = question::Entity::find();
+    if let Some(bid) = bank_id {
+        q = q.filter(question::Column::BankId.eq(bid));
+    }
+    let models = q.order_by_asc(question::Column::Id).all(db).await.map_err(map_err)?;
+    let mut result = Vec::with_capacity(models.len());
+    for m in models {
+        let options = options_of(db, m.id).await?;
+        result.push(QuestionWithOptions { question: m, options });
+    }
+    Ok(result)
 }
 
 mod paper_part {

@@ -22,14 +22,16 @@ export const DIFF_LABEL: Record<string, string> = {
   easy: '简单', medium: '中等', hard: '困难',
 };
 
-/** 题目选项。 */
+/** 题型选项（后端 PublicOption / FrozenOption 的安全视图）。 */
 export interface OptionDTO {
   /** 选项标识，如 A/B/C/D 或判断题 T/F。 */
-  k: string;
+  label?: string;
+  /** 选项标识（演示数据字段）；等价于 label。 */
+  k?: string;
   /** 选项正文。 */
   content: string;
-  /** 是否为正确答案；预览和考生端不下发此字段。 */
-  correct: boolean;
+  /** 是否为正确答案；考生端与预览不下发此字段。 */
+  correct?: boolean;
 }
 
 /** 题目。 */
@@ -60,7 +62,9 @@ export interface BankDTO {
   id: EntityId;
   /** 题库名称。 */
   name: string;
-  /** 题库说明。 */
+  /** 题库说明（后端字段名）。 */
+  description?: string;
+  /** 题库说明（演示数据字段）。 */
   desc?: string;
   /** 题库内题目数量。 */
   question_count?: number;
@@ -457,55 +461,65 @@ export interface AuditLogDTO {
 /** 考生端场次入口信息。 */
 export interface ExamEntryDTO {
   /** 考试对外 ULID。 */
-  public_id: string;
-  /** 考试名称。 */
-  name: string;
+  public_id?: string;
+  /** 考试名称（后端字段名）。 */
+  exam_name?: string;
+  /** 考试名称（演示数据字段）。 */
+  name?: string;
   /** 场次名称。 */
   session_name: string;
   /** 考试时长，单位：分钟。 */
   duration_minutes: number;
-  /** 及格线，单位：分。 */
+  /** 及格线，单位：分（演示数据字段）。 */
   pass_score?: number;
-  /** 考试须知条目。 */
-  notice_items: string[];
+  /** 考试须知条目（后端字段名）。 */
+  notices?: string[];
+  /** 考试须知条目（演示数据字段）。 */
+  notice_items?: string[];
   /** 考试状态。 */
   status?: ExamStatus;
 }
 
-/** 考生会话。 */
+/** 考生会话：登录响应与 GET /session 响应的并集。 */
 export interface ExamSessionDTO {
-  /** 考试对外 ULID。 */
-  public_id: string;
-  /** 考生账号。 */
-  account: string;
-  /** 考生姓名。 */
-  name: string;
-  /** 考试名称。 */
-  exam_name: string;
-  /** 场次名称。 */
-  session_name: string;
-  /** 考试时长，单位：分钟。 */
-  duration_minutes: number;
-  /** 剩余秒数。 */
-  remaining_seconds: number;
-  /** 是否已交卷。 */
-  finished: boolean;
-  /** 答卷对外 ULID。 */
+  /** 登录返回的会话标识，写入 X-Session-Id 请求头。 */
+  sid?: string;
+  /** 答卷对外 ULID（后端字段名）。 */
+  attempt_id?: string;
+  /** 答卷对外 ULID（演示数据字段）。 */
   answer_sheet_public_id?: string;
+  /** 是否已完成（已交卷或已出分），登录响应字段。 */
+  finished?: boolean;
+  /** 考试对外 ULID。 */
+  public_id?: string;
+  /** 考生账号。 */
+  account?: string;
+  /** 考生姓名。 */
+  name?: string;
+  /** 考试名称。 */
+  exam_name?: string;
+  /** 场次名称。 */
+  session_name?: string;
+  /** 考试时长，单位：分钟。 */
+  duration_minutes?: number;
+  /** 剩余秒数。 */
+  remaining_seconds?: number;
   /** 答卷状态。 */
   status?: SheetStatus;
   /** 切屏次数。 */
   switches?: number;
   /** 是否允许查分。 */
   allow_query?: boolean;
+  /** 已保存的逐题作答，键为作答项对外 ULID。 */
+  answers?: Record<string, string[] | string>;
 }
 
-/** 考生端卷面题目。 */
+/** 考生端卷面题目：同时携带题目标识与作答项标识。 */
 export interface ExamPaperQuestion {
-  /** 作答项对外 ULID。 */
+  /** 作答项对外 ULID；保存答案时使用。 */
   item_public_id: string;
-  /** 题目对外标识。 */
-  public_id?: string;
+  /** 题目标识，26 位 ULID，用于展示。 */
+  public_id: string;
   /** 题目标识（演示数据字段）。 */
   id?: string;
   /** 题型。 */
@@ -516,14 +530,24 @@ export interface ExamPaperQuestion {
   stem: string;
   /** 选项列表。 */
   options: OptionDTO[];
-  /** 本题分值，单位：分。 */
-  score: number;
-  /** 本题满分，单位：分。 */
+  /** 本题分值，单位：百分之一分。 */
+  score_x100: number;
+  /** 本题分值，单位：分（演示数据字段）。 */
+  score?: number;
+  /** 本题满分，单位：分（演示数据字段）。 */
   full_score?: number;
   /** 已有作答。 */
   answer?: string[] | string;
   /** 是否标记。 */
   marked?: boolean;
+}
+
+/** 考生端试卷响应。 */
+export interface ExamPaperDTO {
+  /** 逐题快照。 */
+  items: ExamPaperQuestion[];
+  /** 是否题目乱序。 */
+  shuffle_questions: boolean;
 }
 
 /** 考生端成绩单。 */
@@ -535,7 +559,9 @@ export interface ExamResultDTO {
   /** 考试名称。 */
   exam_name: string;
   /** 成绩状态。 */
-  status: 'submitted' | 'graded' | 'pending_grading' | 'score_failed';
+  status: SheetStatus;
+  /** 面向考生的提示语。 */
+  message?: string;
   /** 总分，单位：分；待阅卷时为空。 */
   total_score?: number | null;
   /** 客观题得分，单位：分。 */
@@ -558,6 +584,44 @@ export interface ExamResultDTO {
   switches?: number;
   /** 是否允许查分。 */
   allow_query?: boolean;
+}
+
+/** 组卷校验结果。 */
+export interface CheckPaperDTO {
+  /** 是否通过校验。 */
+  valid: boolean;
+  /** 失败原因。 */
+  reason?: string | null;
+  /** 各题型题量，键为题型。 */
+  counts?: Record<string, number>;
+  /** 卷面总分，单位百分之一分。 */
+  total_score_x100: number;
+  /** 题目总数。 */
+  total_count: number;
+  /** 演示数据字段；等价于 valid。 */
+  ok?: boolean;
+  /** 演示数据字段。 */
+  issues?: string[];
+  /** 演示数据字段。 */
+  total?: number;
+}
+
+/** 题目导入结果。 */
+export interface QuestionImportDTO {
+  /** 成功导入条数。 */
+  imported: number;
+  /** 跳过明细。 */
+  skipped?: Array<{ line: number; reason?: string | null }>;
+}
+
+/** 名单操作结果。 */
+export interface RosterResultDTO {
+  /** 成功导入条数。 */
+  inserted: number;
+  /** 跳过明细。 */
+  skipped?: Array<{ line: number; reason: string }>;
+  /** 演示数据字段；等价于 inserted。 */
+  imported?: number;
 }
 
 /** 接口响应信封。 */

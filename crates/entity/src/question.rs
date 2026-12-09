@@ -11,6 +11,8 @@ pub struct Model {
     /// 自增主键。
     #[sea_orm(primary_key)]
     pub id: i32,
+    /// 对外标识，26 位 ULID；题目创建时生成，用于卷面快照与考生展示。
+    pub public_id: String,
     /// 所属题库自增 ID。
     pub bank_id: i32,
     /// 题目类型。

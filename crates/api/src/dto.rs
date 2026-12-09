@@ -205,6 +205,72 @@ impl MultiStrategyDto {
     }
 }
 
+/// 阅卷视图模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradingModeDto {
+    /// 按考生批阅。
+    #[default]
+    Person,
+    /// 按题目批量批阅。
+    Question,
+}
+
+impl GradingModeDto {
+    /// 字符串取值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GradingModeDto::Person => "person",
+            GradingModeDto::Question => "question",
+        }
+    }
+}
+
+/// 成绩及格筛选。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PassFilterDto {
+    /// 全部答卷。
+    #[default]
+    All,
+    /// 仅及格。
+    Pass,
+    /// 仅未及格。
+    Fail,
+    /// 仅待阅卷。
+    Pending,
+}
+
+impl PassFilterDto {
+    /// 字符串取值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PassFilterDto::All => "all",
+            PassFilterDto::Pass => "pass",
+            PassFilterDto::Fail => "fail",
+            PassFilterDto::Pending => "pending",
+        }
+    }
+}
+
+/// 题目导入结果行。
+#[derive(Debug, Serialize)]
+pub struct QuestionImportRowDto {
+    /// Excel 行号，从 2 开始（第一行为表头）。
+    pub line: usize,
+    /// 跳过原因；成功导入时为空。
+    pub reason: Option<String>,
+}
+
+/// 题目导入结果。
+#[derive(Debug, Serialize)]
+pub struct QuestionImportDto {
+    /// 成功导入条数。
+    pub imported: usize,
+    /// 跳过明细。
+    pub skipped: Vec<QuestionImportRowDto>,
+}
+
 /// 考试行为事件类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -552,6 +618,8 @@ pub struct EntryDto {
     pub duration_minutes: i64,
     /// 动态生成的须知条目。
     pub notices: Vec<String>,
+    /// 考试当前状态。
+    pub status: ExamStatusDto,
 }
 
 /// 考生端交卷响应。
@@ -577,6 +645,32 @@ pub struct EventRequest {
     /// 事件补充信息。
     #[serde(default)]
     pub detail: Option<String>,
+}
+
+/// 考生端试卷题目：冻结题目安全视图与对应作答项标识。
+#[derive(Debug, Serialize)]
+pub struct PaperItemDto {
+    /// 题目标识，26 位 ULID，用于展示；与作答项标识不同。
+    pub public_id: String,
+    /// 作答项标识，26 位 ULID；保存答案时 PUT /answers/{item_public_id}。
+    pub item_public_id: String,
+    /// 题目类型。
+    pub qtype: potato_core::sampling::QuestionType,
+    /// 题干文本。
+    pub stem: String,
+    /// 选项安全视图。
+    pub options: Vec<potato_core::sampling::PublicOption>,
+    /// 题目分值，单位百分之一分。
+    pub score_x100: i64,
+}
+
+/// 考生端试卷响应。
+#[derive(Debug, Serialize)]
+pub struct PaperDto {
+    /// 逐题快照。
+    pub items: Vec<PaperItemDto>,
+    /// 是否打乱题目顺序。
+    pub shuffle_questions: bool,
 }
 
 /// 成绩单响应。

@@ -1,9 +1,10 @@
 //! 路由注册。
 
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 
-use crate::error::{into_json, ApiResult};
+use crate::error::{into_json, ApiError, ApiResult};
 use crate::handler::admin::{exam as admin_exam, general as admin_general, paper as admin_paper};
 use crate::handler::exam as exam_handler;
 use crate::middleware;
@@ -53,6 +54,9 @@ pub fn app_router(state: AppState) -> Router {
             "/questions/{id}",
             put(admin_general::update_question).delete(admin_general::delete_question),
         )
+        .route("/questions/import", post(admin_general::import_questions))
+        .route("/questions/export", get(admin_general::export_questions))
+        .route("/questions/template", get(admin_general::question_template))
         .route("/papers", get(admin_paper::list_papers).post(admin_paper::create_paper))
         .route(
             "/papers/{id}",
@@ -149,11 +153,23 @@ pub fn app_router(state: AppState) -> Router {
     let exam = Router::new().merge(exam_public).merge(exam_protected);
 
     Router::new()
+        .route("/", get(crate::static_files::index_html))
+        .route("/e/{ulid}", get(crate::static_files::index_html))
+        .route("/assets/{*path}", get(crate::static_files::static_asset))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .nest("/api/admin", admin)
         .nest("/api/exam", exam)
-        .fallback(middleware::fallback)
+        .fallback(fallback)
         .layer(axum::middleware::from_fn(middleware::security_headers))
         .with_state(state)
+}
+
+/// 未匹配路由：API 路径返回 JSON 错误，其余路径返回前端入口页。
+pub async fn fallback(uri: axum::http::Uri, method: axum::http::Method) -> axum::response::Response {
+    let path = uri.path();
+    if path.starts_with("/api/") || method != axum::http::Method::GET {
+        return ApiError::from(potato_core::AppError::NotFound("资源不存在".into())).into_response();
+    }
+    crate::static_files::index_html().await
 }

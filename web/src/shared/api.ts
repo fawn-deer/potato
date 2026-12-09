@@ -95,6 +95,36 @@ export function qs(params?: Record<string, string | number | boolean | undefined
   return s ? '?' + s : '';
 }
 
+/** 请求二进制资源（Excel / PNG），返回 Blob。 */
+async function requestBinary(
+  path: string,
+  opts?: { method?: 'GET' | 'POST'; body?: BodyInit; headers?: Record<string, string> },
+): Promise<Blob> {
+  const sid = getAdminSid();
+  const headers: Record<string, string> = { ...(opts?.headers || {}) };
+  if (sid) headers['X-Session-Id'] = sid;
+  const res = await fetch(path, {
+    method: opts?.method ?? 'GET',
+    headers,
+    body: opts?.body,
+    credentials: 'omit',
+  });
+  if (!res.ok) throw new ApiError(50001, `下载失败（HTTP ${res.status}）`);
+  return res.blob();
+}
+
+/** 触发浏览器下载一个 Blob。 */
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function wrap<T>(fn: () => Promise<T>): { run: () => Promise<T> } { return { run: fn }; }
 
 /** 管理端接口集合。 */
@@ -106,9 +136,10 @@ export const adminApi = {
 
   banks: (params: { page?: number; page_size?: number }) => wrap(() =>
     request<Page<import('./types').BankDTO>>('GET', '/api/admin/banks' + qs(params))),
-  createBank: (body: { name: string; desc?: string }) => wrap(() => request('POST', '/api/admin/banks', body)),
-  updateBank: (id: string | number, body: { name: string; desc?: string }) => wrap(() =>
-    request('PUT', `/api/admin/banks/${id}`, body)),
+  createBank: (body: { name: string; description?: string; desc?: string }) => wrap(() =>
+    request('POST', '/api/admin/banks', { name: body.name, description: body.description ?? body.desc ?? '', desc: body.desc ?? body.description ?? '' })),
+  updateBank: (id: string | number, body: { name: string; description?: string; desc?: string }) => wrap(() =>
+    request('PUT', `/api/admin/banks/${id}`, { name: body.name, description: body.description ?? body.desc ?? '', desc: body.desc ?? body.description ?? '' })),
   deleteBank: (id: string | number) => wrap(() => request('DELETE', `/api/admin/banks/${id}`)),
 
   questions: (params: { bank_id?: string | number; type?: string; kw?: string; page?: number; page_size?: number }) => wrap(() =>
@@ -116,8 +147,22 @@ export const adminApi = {
   createQuestion: (body: unknown) => wrap(() => request('POST', '/api/admin/questions', body)),
   updateQuestion: (id: string | number, body: unknown) => wrap(() => request('PUT', `/api/admin/questions/${id}`, body)),
   deleteQuestion: (id: string | number) => wrap(() => request('DELETE', `/api/admin/questions/${id}`)),
-  importQuestions: (body: { bank_id: string | number }) => wrap(() =>
-    request<{ imported: number; skipped: number; details?: string[] }>('POST', '/api/admin/questions/import', body)),
+  importQuestions: (bankId: string | number, file: File) => wrap(async () => {
+    const sid = getAdminSid();
+    const headers: Record<string, string> = {
+      'Content-Type': file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+    if (sid) headers['X-Session-Id'] = sid;
+    const res = await fetch(`/api/admin/questions/import?bank_id=${encodeURIComponent(String(bankId))}`, {
+      method: 'POST', headers, body: file, credentials: 'omit',
+    });
+    const env = await res.json() as ApiEnvelope<import('./types').QuestionImportDTO>;
+    return assertOk(env);
+  }),
+  exportQuestions: (bankId: string | number) => wrap(() =>
+    requestBinary(`/api/admin/questions/export?bank_id=${encodeURIComponent(String(bankId))}`)),
+  downloadQuestionTemplate: () => wrap(() =>
+    requestBinary('/api/admin/questions/template')),
 
   papers: (params: { page?: number; page_size?: number }) => wrap(() =>
     request<Page<import('./types').PaperDTO>>('GET', '/api/admin/papers' + qs(params))),
@@ -127,7 +172,7 @@ export const adminApi = {
   deletePaper: (id: string | number) => wrap(() => request('DELETE', `/api/admin/papers/${id}`)),
   copyPaper: (id: string | number) => wrap(() => request<import('./types').PaperDTO>('POST', `/api/admin/papers/${id}/copy`)),
   checkPaper: (id: string | number) => wrap(() =>
-    request<{ ok: boolean; issues: string[]; total: number }>('POST', `/api/admin/papers/${id}/check`)),
+    request<import('./types').CheckPaperDTO>('POST', `/api/admin/papers/${id}/check`)),
   previewPaper: (id: string | number) => wrap(() => request<unknown>('POST', `/api/admin/papers/${id}/preview`)),
 
   exams: (params: { page?: number; page_size?: number; kw?: string }) => wrap(() =>
@@ -139,23 +184,43 @@ export const adminApi = {
   deleteExam: (id: string | number) => wrap(() => request('DELETE', `/api/admin/exams/${id}`)),
   publishExam: (id: string | number) => wrap(() => request('POST', `/api/admin/exams/${id}/publish`)),
   closeExam: (id: string | number) => wrap(() => request('POST', `/api/admin/exams/${id}/close`)),
-  qrcode: (id: string | number) => wrap(() => request<{ url: string; public_id: string }>('GET', `/api/admin/exams/${id}/qrcode`)),
+  qrcode: (id: string | number) => wrap(async () => {
+    if (apiMode === 'mock') {
+      return mockRequest<{ url: string; public_id: string }>('GET', `/api/admin/exams/${id}/qrcode`, undefined);
+    }
+    const blob = await requestBinary(`/api/admin/exams/${id}/qrcode`);
+    return { url: URL.createObjectURL(blob), public_id: '' };
+  }),
   previewExam: (id: string | number) => wrap(() => request<unknown>('GET', `/api/admin/exams/${id}/preview`)),
 
   candidates: (examId: string | number) => wrap(() =>
     request<import('./types').CandidateDTO[]>('GET', `/api/admin/exams/${examId}/candidates`)),
   addCandidate: (examId: string | number, body: { name: string; account: string; dept?: string }) => wrap(() =>
     request('POST', `/api/admin/exams/${examId}/candidates`, body)),
-  importCandidates: (examId: string | number, body?: unknown) => wrap(() =>
-    request<{ imported: number; skipped: number }>('POST', `/api/admin/exams/${examId}/candidates/import`, body ?? {})),
+  importCandidates: (examId: string | number, file?: File) => wrap(async () => {
+    if (apiMode === 'mock') return mockRequest<import('./types').RosterResultDTO>('POST', `/api/admin/exams/${examId}/candidates/import`, {});
+    if (!file) throw new ApiError(40001, '请选择 Excel 文件');
+    const sid = getAdminSid();
+    const headers: Record<string, string> = {
+      'Content-Type': file.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+    if (sid) headers['X-Session-Id'] = sid;
+    const res = await fetch(`/api/admin/exams/${examId}/candidates/import`, {
+      method: 'POST', headers, body: file, credentials: 'omit',
+    });
+    return assertOk(await res.json() as ApiEnvelope<import('./types').RosterResultDTO>);
+  }),
   deleteCandidate: (examId: string | number, cid: string | number) => wrap(() =>
     request('DELETE', `/api/admin/exams/${examId}/candidates/${cid}`)),
   retakeCandidate: (examId: string | number, cid: string | number) => wrap(() =>
     request('POST', `/api/admin/exams/${examId}/candidates/${cid}/retake`)),
   copyableExams: (examId: string | number) => wrap(() =>
     request<import('./types').CopyableExamDTO[]>('GET', `/api/admin/exams/${examId}/candidates/copyable`)),
-  copyCandidates: (examId: string | number, body: { from_exam_id: string | number }) => wrap(() =>
-    request<{ imported: number; skipped: number }>('POST', `/api/admin/exams/${examId}/candidates/copy`, body)),
+  copyCandidates: (examId: string | number, body: { source_exam_id: string | number; from_exam_id?: string | number }) => wrap(() =>
+    request<import('./types').RosterResultDTO>('POST', `/api/admin/exams/${examId}/candidates/copy`, {
+      source_exam_id: body.source_exam_id ?? body.from_exam_id,
+      from_exam_id: body.from_exam_id ?? body.source_exam_id,
+    })),
 
   grading: (examId: string | number, params: { mode: string; page: number; page_size: number; kw?: string }) => wrap(() =>
     request<import('./types').GradingDTO>('GET', `/api/admin/exams/${examId}/grading` + qs(params))),
@@ -182,17 +247,20 @@ export const adminApi = {
   auditLogs: () => wrap(() => request<import('./types').AuditLogDTO[]>('GET', '/api/admin/audit-logs')),
 };
 
+/** 考生端合法事件类型。 */
+export type ExamEventType = 'enter' | 'switch_screen' | 'exit_fullscreen' | 'submit' | 'resume';
+
 /** 考生端接口集合。 */
 export const examApi = {
   entry: (publicId: string) => wrap(() =>
     request<import('./types').ExamEntryDTO>('GET', `/api/exam/entry/${publicId}`, undefined, { scope: 'exam' })),
-  login: (body: { public_id: string; account: string; password: string }) => wrap(() =>
+  login: (body: { public_id: string; account: string; password: string; attempt_id?: string }) => wrap(() =>
     request<import('./types').ExamSessionDTO>('POST', '/api/exam/login', body, { scope: 'exam' })),
   session: () => wrap(() => request<import('./types').ExamSessionDTO>('GET', '/api/exam/session', undefined, { scope: 'exam' })),
-  paper: () => wrap(() => request<import('./types').ExamPaperQuestion[]>('GET', '/api/exam/paper', undefined, { scope: 'exam' })),
+  paper: () => wrap(() => request<import('./types').ExamPaperDTO>('GET', '/api/exam/paper', undefined, { scope: 'exam' })),
   answer: (itemPublicId: string, answer: string[] | string) => wrap(() =>
     request<{ remaining_seconds: number }>('PUT', `/api/exam/answers/${itemPublicId}`, { answer }, { scope: 'exam' })),
-  event: (type: string, detail?: string) => wrap(() =>
+  event: (type: ExamEventType, detail?: string) => wrap(() =>
     request('POST', '/api/exam/events', { type, detail }, { scope: 'exam' })),
   submit: () => wrap(() => request<{ submitted: boolean }>('POST', '/api/exam/submit', { type: 'manual' }, { scope: 'exam' })),
   result: () => wrap(() => request<import('./types').ExamResultDTO>('GET', '/api/exam/result', undefined, { scope: 'exam' })),

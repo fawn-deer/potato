@@ -206,11 +206,12 @@ pub async fn save(
         .await
         .map_err(map_err)?;
     for part in parts {
+        let adhoc_snapshot = part.adhoc_snapshot.map(|snapshot| ensure_adhoc_public_id(&snapshot));
         let active = paper_part::ActiveModel {
             paper_id: Set(id),
             kind: Set(to_entity_part_kind(part.kind)),
             question_id: Set(part.question_id),
-            adhoc_snapshot: Set(part.adhoc_snapshot),
+            adhoc_snapshot: Set(adhoc_snapshot),
             score_x100: Set(part.score_x100),
             bank_id: Set(part.bank_id),
             question_type: Set(part.question_type.map(to_entity_question_type)),
@@ -369,8 +370,25 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
     })
 }
 
-/// 从题库题目 + 选项生成冻结题快照（对外 public_id 用题目的 ULID 风格标识：这里用 q-{id}）。
-/// 题库题目无对外标识列，使用题目 ID 派生的确定性标识。
+/// 自建题快照缺少对外标识时补入一个 ULID，保证建卷后标识稳定。
+fn ensure_adhoc_public_id(snapshot: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(snapshot) else {
+        return snapshot.to_owned();
+    };
+    let empty = value
+        .get("public_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.is_empty())
+        .unwrap_or(true);
+    if empty {
+        let object = value.as_object_mut().unwrap();
+        object.insert("public_id".to_owned(), serde_json::Value::String(super::new_ulid()));
+        return value.to_string();
+    }
+    snapshot.to_owned()
+}
+
+/// 从题库题目 + 选项生成冻结题快照；题库题目的对外标识来自题目的 public_id 列。
 async fn freeze_question(
     db: &DatabaseConnection,
     qid: i32,
@@ -400,7 +418,8 @@ async fn freeze_question(
         });
     }
     Ok(FrozenQuestion {
-        public_id: format!("q-{qid}"),
+        public_id: q.public_id,
+        question_id: Some(qid),
         qtype: from_entity_question_type(q.r#type),
         stem: q.stem,
         options,
@@ -417,6 +436,8 @@ fn parse_adhoc(snapshot: &str, score: i64) -> AppResult<FrozenQuestion> {
     struct Adhoc {
         #[serde(default)]
         public_id: String,
+        #[serde(default)]
+        question_id: Option<i32>,
         #[serde(rename = "type", default)]
         qtype: String,
         #[serde(default)]
@@ -446,12 +467,14 @@ fn parse_adhoc(snapshot: &str, score: i64) -> AppResult<FrozenQuestion> {
             is_correct,
         });
     }
+    let question_id = adhoc.question_id;
     Ok(FrozenQuestion {
         public_id: if adhoc.public_id.is_empty() {
             super::new_ulid()
         } else {
             adhoc.public_id
         },
+        question_id,
         qtype: QuestionType::from(adhoc.qtype.as_str()),
         stem: adhoc.stem,
         options,

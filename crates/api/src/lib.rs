@@ -8,6 +8,7 @@ pub mod handler;
 pub mod middleware;
 pub mod router;
 pub mod state;
+pub mod static_files;
 
 pub use router::app_router;
 pub use state::{AppState, JobContextImpl};

@@ -75,12 +75,44 @@ pub async fn start_or_get_sheet(
         graded_at: Set(None),
         ..Default::default()
     };
-    let sheet = sheet.insert(&txn).await.map_err(map_err)?;
-    for (idx, q) in sampled.iter().enumerate() {
+    let insert = answer_sheet::Entity::insert(sheet)
+        .on_conflict(
+            sea_orm::sea_query::OnConflict::columns([
+                answer_sheet::Column::ExamId,
+                answer_sheet::Column::CandidateId,
+            ])
+            .do_nothing()
+            .to_owned(),
+        )
+        .exec_without_returning(&txn)
+        .await;
+    match insert {
+        Ok(affected) if affected > 0 => {}
+        Ok(_) => {
+            let _ = txn.commit().await;
+            return match find_sheet(db, exam_model.id, candidate.id).await? {
+                Some(existing) if existing.status == SHEET_IN_PROGRESS => Ok(Some(existing)),
+                Some(_) => Ok(None),
+                None => Err(AppError::Internal("答卷创建失败".into())),
+            };
+        }
+        Err(e) => {
+            let _ = txn.rollback().await;
+            return match find_sheet(db, exam_model.id, candidate.id).await? {
+                Some(existing) if existing.status == SHEET_IN_PROGRESS => Ok(Some(existing)),
+                Some(_) => Ok(None),
+                None => Err(map_err(e)),
+            };
+        }
+    }
+    let sheet = find_sheet(&txn, exam_model.id, candidate.id)
+        .await?
+        .ok_or_else(|| AppError::Internal("答卷创建失败".into()))?;
+    for q in sampled.iter() {
         let item = answer_item::ActiveModel {
             public_id: Set(new_ulid()),
             sheet_id: Set(sheet.id),
-            question_id: Set(parse_optional_question_id(&q.public_id)),
+            question_id: Set(q.question_id),
             question_snapshot: Set(serde_json::to_string(q)
                 .map_err(|e| AppError::Internal(format!("题目快照序列化失败: {e}")))?),
             answer: Set(None),
@@ -91,16 +123,10 @@ pub async fn start_or_get_sheet(
             comment: Set(None),
             ..Default::default()
         };
-        let _ = idx;
         item.insert(&txn).await.map_err(map_err)?;
     }
     txn.commit().await.map_err(map_err)?;
     Ok(Some(sheet))
-}
-
-/// 题库题 public_id 形如 q-{id}；自建题为 ULID，question_id 为 NULL。
-fn parse_optional_question_id(public_id: &str) -> Option<i32> {
-    public_id.strip_prefix("q-").and_then(|s| s.parse().ok())
 }
 
 pub async fn find_sheet<C>(db: &C, exam_id: i32, candidate_id: i32) -> AppResult<Option<answer_sheet::Model>>
@@ -306,10 +332,7 @@ pub async fn score_sheet(
         let mut has_subjective = false;
         let mut updates: Vec<answer_item::ActiveModel> = Vec::new();
         for item in &items {
-            let q = snapshot.iter().find(|f| {
-                f.public_id == item.public_id
-                    || parse_optional_question_id(&f.public_id) == item.question_id
-            });
+            let q = snapshot.iter().find(|f| f.question_id == item.question_id && f.question_id.is_some());
             let Some(q) = q else { continue };
             let is_subjective = q.qtype == potato_core::sampling::QuestionType::Essay;
             if is_subjective {
@@ -506,6 +529,20 @@ pub struct GradingSummary {
     pub total: u64,
 }
 
+/// 结束考试时判定是否需要进入待阅卷：存在已交卷、待阅卷或判分异常的答卷。
+pub async fn count_unfinished(db: &DatabaseConnection, exam_id: i32) -> AppResult<u64> {
+    answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::ExamId.eq(exam_id))
+        .filter(answer_sheet::Column::Status.is_in([
+            SHEET_SUBMITTED,
+            SHEET_PENDING,
+            SHEET_FAILED,
+        ]))
+        .count(db)
+        .await
+        .map_err(map_err)
+}
+
 pub async fn grading_summary(db: &DatabaseConnection, exam_id: i32) -> AppResult<GradingSummary> {
     let pending = answer_sheet::Entity::find()
         .filter(answer_sheet::Column::ExamId.eq(exam_id))
@@ -572,9 +609,7 @@ pub async fn grading_by_question(
             if qtype != "essay" && qtype != "subjective" {
                 continue;
             }
-            let key = item
-                .question_id
-                .map(|id| format!("q-{id}"))
+            let key = q.get("public_id").and_then(|v| v.as_str()).map(str::to_owned)
                 .unwrap_or_else(|| item.public_id.clone());
             let stem = q.get("stem").and_then(|v| v.as_str()).unwrap_or("").to_owned();
             let score = q.get("score_x100").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -853,10 +888,7 @@ pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<
             if item.answer.is_none() {
                 continue;
             }
-            let Some(q) = snapshot.iter().find(|q| {
-                q.public_id == item.public_id
-                    || parse_optional_question_id(&q.public_id) == item.question_id
-            }) else { continue };
+            let Some(q) = snapshot.iter().find(|f| f.question_id == item.question_id && f.question_id.is_some()) else { continue };
             if q.qtype == potato_core::sampling::QuestionType::Essay {
                 continue;
             }

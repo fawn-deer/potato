@@ -19,6 +19,7 @@ CREATE TABLE question_bank (
 
 CREATE TABLE question (
   id          INTEGER PRIMARY KEY,
+  public_id   TEXT NOT NULL DEFAULT '',
   bank_id     INTEGER NOT NULL,
   type        TEXT NOT NULL,
   stem        TEXT NOT NULL,
@@ -29,6 +30,7 @@ CREATE TABLE question (
   created_at  TEXT NOT NULL
 );
 CREATE INDEX idx_question_bank ON question(bank_id);
+CREATE UNIQUE INDEX uq_question_public_id ON question(public_id);
 CREATE INDEX idx_question_type ON question(bank_id, type, difficulty);
 
 CREATE TABLE question_option (

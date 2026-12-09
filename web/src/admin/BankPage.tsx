@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { adminApi, downloadCsv } from '../shared/api';
+import { useEffect, useRef, useState } from 'react';
+import { adminApi, downloadBlob, downloadCsv } from '../shared/api';
 import type { BankDTO, QuestionDTO, Page as PageType, OptionDTO, QuestionType, Difficulty } from '../shared/types';
 import { TYPE_LABEL, DIFF_LABEL } from '../shared/types';
 import { fmtScore } from '../shared/format';
@@ -19,6 +19,7 @@ export function BankPage() {
   const [questions, setQuestions] = useState<PageType<QuestionDTO>>({ items: [], total: 0, page: 1, page_size: 10 });
   const [modal, setModal] = useState<{ kind: 'bank' | 'question'; id?: string } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const importRef = useRef<HTMLInputElement>(null);
 
   const refresh = () => setReloadKey(k => k + 1);
   useEffect(() => {
@@ -36,11 +37,23 @@ export function BankPage() {
   const currentBank = banks.items.find(b => String(b.id) === bankId);
   const act = (p: Promise<any>, msg: string) => p.then(() => { toast(msg); refresh(); }).catch((e: any) => toast(e.message || '操作失败'));
 
+  function importQuestions(file: File) {
+    adminApi.importQuestions(bankId, file).run()
+      .then(r => { toast(`已导入 ${r.imported} 道，跳过 ${r.skipped?.length || 0} 行`); refresh(); })
+      .catch((e: any) => toast(e.message || '导入失败'));
+  }
+
+  function downloadTemplate() {
+    adminApi.downloadQuestionTemplate().run()
+      .then(blob => { downloadBlob(blob, '题目导入模板.xlsx'); toast('模板已下载'); })
+      .catch((e: any) => toast(e.message || '下载模板失败'));
+  }
+
   function exportCsv() {
     if (!questions.items.length) { toast('当前筛选结果没有题目'); return; }
     const lines = ['题库,题型,题干,分值,难度,正确答案'];
     questions.items.forEach(q => {
-      const ans = (q.options || []).filter(o => o.correct).map(o => o.k).join('/') || '主观题';
+      const ans = (q.options || []).filter(o => o.correct).map(o => o.label || o.k).join('/') || '主观题';
       lines.push([currentBank?.name || '', TYPE_LABEL[q.type], `"${(q.stem || '').replace(/"/g, '""')}"`, fmtScore(q.score), DIFF_LABEL[q.difficulty], ans].join(','));
     });
     downloadCsv('题库导出.csv', lines);
@@ -89,9 +102,12 @@ export function BankPage() {
         </div>
         <div className="panel" style={{ margin: 0 }}>
           <div className="panel-head">
-            <div><b>{currentBank?.name || '请选择题库'}</b> <span className="muted" style={{ fontSize: 12.5 }}>{currentBank?.desc || ''}</span></div>
+            <div><b>{currentBank?.name || '请选择题库'}</b> <span className="muted" style={{ fontSize: 12.5 }}>{currentBank?.description || currentBank?.desc || ''}</span></div>
             <div className="actions">
-              <button className="btn sm sec" onClick={() => act(adminApi.importQuestions({ bank_id: bankId }).run(), '导入完成')}>导入 Excel</button>
+              <input ref={importRef} type="file" accept=".xlsx" style={{ display: 'none' }}
+                onChange={e => { const f = e.target.files?.[0]; if (f) importQuestions(f); e.target.value = ''; }} />
+              <button className="btn sm sec" disabled={!bankId} onClick={() => importRef.current?.click()}>导入 Excel</button>
+              <button className="btn sm sec" onClick={downloadTemplate}>下载模板</button>
               <button className="btn sm sec" onClick={exportCsv}>导出题库</button>
               <button className="btn sm" onClick={() => setModal({ kind: 'question' })}>新增题目</button>
             </div>
@@ -140,14 +156,14 @@ function BankForm({ id, onClose, onSaved }: { id?: string; onClose: () => void; 
     if (!id) return;
     adminApi.banks({ page: 1, page_size: 100 }).run().then(d => {
       const b = d.items.find(x => String(x.id) === id);
-      if (b) { setName(b.name); setDesc(b.desc || ''); }
+      if (b) { setName(b.name); setDesc(b.description || b.desc || ''); }
     }).catch(() => {});
   }, [id]);
   return <Modal title={id ? '重命名题库' : '新建题库'} onClose={onClose}
     footer={<><button className="btn sec" onClick={onClose}>取消</button>
       <button className="btn" onClick={() => {
         if (!name.trim()) { setErr('题库名称必填'); return; }
-        const req = id ? adminApi.updateBank(id, { name, desc }) : adminApi.createBank({ name, desc });
+        const req = id ? adminApi.updateBank(id, { name, desc, description: desc }) : adminApi.createBank({ name, desc, description: desc });
         req.run().then(() => { toast(id ? '题库已更新' : '题库已创建'); onSaved(); }).catch((e: any) => setErr(e.message || '保存失败'));
       }}>保存</button></>}>
     <div className="form-grid">

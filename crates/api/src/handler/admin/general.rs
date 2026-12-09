@@ -9,8 +9,8 @@ use potato_entity::enums::{Difficulty, QuestionType};
 use potato_entity::question_bank;
 
 use crate::dto::{
-    AdminLoginRequest, AdminRequest, BankRequest, IdDto, PageQuery, SessionDto, SettingsDto,
-    SettingsRequest,
+    AdminLoginRequest, AdminRequest, BankRequest, IdDto, PageQuery, QuestionImportDto,
+    QuestionImportRowDto, SessionDto, SettingsDto, SettingsRequest,
 };
 use crate::error::{into_json, ApiResult};
 use crate::middleware::Admin;
@@ -117,7 +117,9 @@ pub async fn list_banks(
     _admin: Admin,
     Query(query): Query<PageQuery>,
 ) -> ApiResult<potato_types::Page<BankDto>> {
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 8, &[8]);
     let (items, total) = repos::bank::list(&state.db, query.page, query.page_size).await?;
+    let page = repos::clamp_page(page, total, page_size);
     let mut dtos = Vec::with_capacity(items.len());
     for b in items {
         dtos.push(BankDto {
@@ -131,8 +133,8 @@ pub async fn list_banks(
     Ok(Json(potato_types::ok(potato_types::Page::new(
         dtos,
         total,
-        query.page.max(1),
-        8,
+        page,
+        page_size,
     ))))
 }
 
@@ -194,12 +196,14 @@ pub async fn list_questions(
         difficulty: query.difficulty,
         kw: query.kw,
     };
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
     let (items, total) = repos::question::list(&state.db, filter, query.page, query.page_size).await?;
+    let page = repos::clamp_page(page, total, page_size);
     Ok(Json(potato_types::ok(potato_types::Page::new(
         items,
         total,
-        query.page.max(1),
-        query.page_size.max(10),
+        page,
+        page_size,
     ))))
 }
 
@@ -287,6 +291,121 @@ pub async fn delete_question(
 ) -> ApiResult<()> {
     repos::question::delete(&state.db, id).await?;
     Ok(Json(potato_types::ApiEnvelope::ok_empty()))
+}
+
+/// 题库 Excel 导入：请求体为 Excel 原始字节，题库 ID 通过查询参数传入。
+pub async fn import_questions(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<QuestionBankQuery>,
+    request: axum::extract::Request,
+) -> ApiResult<QuestionImportDto> {
+    let bytes = axum::body::to_bytes(request.into_body(), 10 * 1024 * 1024)
+        .await
+        .map_err(|_| AppError::BadRequest("请求体读取失败".into()))?;
+    if repos::bank::find_by_id(&state.db, query.bank_id).await?.is_none() {
+        return Err(AppError::BadRequest(format!("题库 {} 不存在", query.bank_id)).into());
+    }
+    let rows = crate::excel::parse_questions(&bytes, query.bank_id)?;
+    let mut imported = 0;
+    let mut skipped = Vec::new();
+    for row in rows {
+        match row.question {
+            Some(new) => match repos::question::create(&state.db, new).await {
+                Ok(_) => imported += 1,
+                Err(e) => skipped.push(QuestionImportRowDto { line: row.line, reason: Some(e.message()) }),
+            },
+            None => skipped.push(QuestionImportRowDto { line: row.line, reason: Some(row.reason) }),
+        }
+    }
+    into_json(QuestionImportDto { imported, skipped })
+}
+
+/// 题库查询参数：导入 / 导出时指定的题库 ID。
+#[derive(Debug, Deserialize)]
+pub struct QuestionBankQuery {
+    /// 题库自增 ID。
+    pub bank_id: i32,
+}
+
+/// 题库导出：返回带 BOM 的 CSV，列顺序与导入模板一致。
+pub async fn export_questions(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<QuestionBankExportQuery>,
+) -> Result<impl axum::response::IntoResponse, crate::error::ApiError> {
+    let rows = repos::question::list_by_ids(&state.db, query.bank_id).await?;
+    let mut csv = crate::excel::csv_with_bom(
+        "题型,题干,选项A,选项B,选项C,选项D,正确答案,分值,难度,解析",
+        &[],
+    );
+    for row in rows {
+        let answer = row
+            .options
+            .iter()
+            .filter(|o| o.is_correct != 0)
+            .map(|o| o.label.clone())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut cells = vec![
+            row.question.r#type.as_str().to_owned(),
+            escape_csv(&row.question.stem),
+        ];
+        let content = |i: usize| -> String {
+            row.options.get(i).map(|o| escape_csv(&o.content)).unwrap_or_default()
+        };
+        for i in 0..4 {
+            cells.push(content(i));
+        }
+        cells.push(answer);
+        cells.push(format!("{:.1}", row.question.score_x100 as f64 / 100.0));
+        cells.push(row.question.difficulty.as_str().to_owned());
+        cells.push(row.question.analysis.clone().unwrap_or_default());
+        csv.push_str(&cells.join(","));
+        csv.push('\n');
+    }
+    let filename = format!("题目导出-{}.csv", query.bank_id.map(|id| id.to_string()).unwrap_or_else(|| "全部".to_owned()));
+    let disposition = format!("attachment; filename*=UTF-8''{filename}");
+    Ok((
+        [
+            ("content-type", "text/csv; charset=utf-8".to_owned()),
+            ("content-disposition", disposition),
+        ],
+        csv,
+    ))
+}
+
+/// 题库导出查询参数；bank_id 为空表示导出全部题库。
+#[derive(Debug, Deserialize)]
+pub struct QuestionBankExportQuery {
+    /// 题库自增 ID。
+    #[serde(default)]
+    pub bank_id: Option<i32>,
+}
+
+fn escape_csv(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_owned()
+    }
+}
+
+/// 下载题目导入 Excel 模板：表头为题型 / 题干 / 选项A / 选项B / 选项C / 选项D / 正确答案 / 分值 / 难度 / 解析，
+/// 含单选与判断两行示例。判断题选项填「正确」「错误」，正确答案填 A 或「正确」；多选题正确答案用逗号分隔多个字母；分值单位为分。
+pub async fn question_template(
+    _admin: Admin,
+) -> Result<impl axum::response::IntoResponse, crate::error::ApiError> {
+    let bytes = crate::excel::question_template()?;
+    let filename = "题目导入模板.xlsx";
+    let disposition = format!("attachment; filename*=UTF-8''{filename}");
+    Ok((
+        [
+            ("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_owned()),
+            ("content-disposition", disposition),
+        ],
+        bytes,
+    ))
 }
 
 /// 管理员列表。
@@ -410,12 +529,14 @@ pub async fn audit_logs(
     _admin: Admin,
     Query(query): Query<AuditQuery>,
 ) -> ApiResult<potato_types::Page<potato_entity::audit_log::Model>> {
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
     let (items, total) = repos::admin::list_audit(&state.db, query.page, query.page_size).await?;
+    let page = repos::clamp_page(page, total, page_size);
     Ok(Json(potato_types::ok(potato_types::Page::new(
         items,
         total,
-        query.page.max(1),
-        if query.page_size == 0 { 10 } else { query.page_size.min(50) },
+        page,
+        page_size,
     ))))
 }
 

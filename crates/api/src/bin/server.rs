@@ -2,11 +2,10 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use sea_orm::EntityTrait;
 
-use potato_api::{config::AppConfig, state, state::JobContextImpl, AppState};
+use potato_api::{config::AppConfig, state::JobContextImpl, AppState};
 use potato_db::{sqlite_file_path, DbConn, RunMode};
 use potato_jobs::JobScheduler;
 use potato_queue::ScoreQueue;
@@ -120,16 +119,4 @@ fn spawn_score_worker(state: AppState) {
             }
         }
     });
-}
-
-/// 占位：显式保留 Duration 导入便于后续扩展 worker 参数。
-#[allow(dead_code)]
-fn _timeout() -> Duration {
-    Duration::from_secs(60)
-}
-
-/// 占位：显式保留 state 模块导入。
-#[allow(dead_code)]
-fn _state_mod() {
-    let _ = state::reject_internal_id("1");
 }

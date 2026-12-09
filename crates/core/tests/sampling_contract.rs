@@ -10,6 +10,7 @@ use std::str::FromStr;
 fn question(id: &str, qtype: QuestionType, score: i64) -> FrozenQuestion {
     FrozenQuestion {
         public_id: id.into(),
+        question_id: None,
         qtype,
         stem: format!("stem-{}", id),
         options: vec![

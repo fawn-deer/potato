@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { adminApi } from '../shared/api';
+import { adminApi, getApiMode } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
 import { statusLabel, statusTone } from '../shared/types';
 import { fmtScore, dateOnly } from '../shared/format';
@@ -267,13 +267,15 @@ function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
           toast('已复制考试链接：/e/' + ulid);
         }}>复制链接</button></>}>
       <div className="qr-box">
-        <div className="qr"><div className="qr-grid">{cells}</div></div>
+        <div className="qr">{info?.url && (getApiMode() === 'live' || info.url.startsWith('blob:'))
+          ? <img src={info.url} alt="考试二维码" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          : <div className="qr-grid">{cells}</div>}</div>
         <div style={{ flex: 1, minWidth: 200, fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>
           <div><b style={{ color: 'var(--ink)' }}>{exam.name}</b></div>
           <div>{sessionOf(exam)} · {exam.duration ?? exam.duration_minutes} 分钟</div>
           <div>链接：<span className="mono">/e/{ulid}</span></div>
           <div>统一密码：<span className="mono">{exam.password ?? exam.unified_password}</span></div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>二维码为演示占位图；本机可用 <code>#/e/{ulid}</code> 直接打开本场</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{info?.url?.startsWith('blob:') ? '二维码由后端生成，内容指向 /e/{ULID}' : '二维码为演示占位图；本机可用 '}<code>#/e/{ulid}</code> 直接打开本场</div>
         </div>
       </div>
     </Modal>
@@ -328,7 +330,7 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
       {modal?.kind === 'add' && <AddCandidate exam={exam} onClose={() => setModal(null)} onSaved={(msg) => act(Promise.resolve(null), msg)} />}
       {modal?.kind === 'import' && <Modal title="模拟导入名单" subtitle="按内置样本模拟 Excel 导入，账号去重" onClose={() => setModal(null)}
         footer={<><button className="btn sec" onClick={() => setModal(null)}>取消</button>
-          <button className="btn" onClick={() => act(adminApi.importCandidates(exam.id, {}).run(), '导入完成')}>导入样本</button></>}>
+          <button className="btn" onClick={() => act(adminApi.importCandidates(exam.id).run(), '导入完成')}>导入样本</button></>}>
         <p style={{ fontSize: 13.5, color: '#5b6577', lineHeight: 1.8 }}>将导入：陈静(A004)、刘洋(A005)、张伟(A001)。已存在的账号自动跳过，不影响原有人员。</p>
       </Modal>}
       {modal?.kind === 'copy' && <CopyPicker exam={exam} onClose={() => setModal(null)} onCopied={(msg) => act(Promise.resolve(null), msg, false)} />}
@@ -367,7 +369,7 @@ function CopyPicker({ exam, onClose, onCopied }: { exam: ExamDTO; onClose: () =>
       <tbody>{list.map(x => <tr key={x.id}>
         <td><b>{x.session_name}</b></td><td className="mono">{dateOnly(x.earliest_enter_at)}</td>
         <td className="mono">{x.candidate_count} 人</td><td><Pill tone={statusTone(x.status)}>{statusLabel(x.status)}</Pill></td>
-        <td><button className="link" onClick={() => adminApi.copyCandidates(exam.id, { from_exam_id: x.id }).run()
+        <td><button className="link" onClick={() => adminApi.copyCandidates(exam.id, { source_exam_id: x.id, from_exam_id: x.id }).run()
           .then((d: any) => { onClose(); onCopied(`已从 ${x.session_name} 复制 ${d.imported} 人${d.skipped ? `，跳过重复 ${d.skipped} 人` : ''}`); })
           .catch((e: any) => toast(e.message || '复制失败'))}>复制这批人</button></td>
       </tr>)}</tbody>

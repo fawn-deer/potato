@@ -62,9 +62,9 @@ export function PaperPage() {
     {modal?.kind === 'form' && <PaperEditor paper={modal.paper} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
     {modal?.kind === 'check' && <Modal title={`组卷校验 · ${modal.paper?.name}`} onClose={() => setModal(null)}
       footer={<button className="btn" onClick={() => setModal(null)}>知道了</button>}>
-      {modal.check?.ok
-        ? <><p style={{ color: 'var(--ok)', fontWeight: 600 }}>校验通过</p><p className="muted" style={{ fontSize: 13 }}>题型数量与分值均满足，总分 {fmtScore(modal.check.total)} 分。</p></>
-        : <><p style={{ color: 'var(--bad)', fontWeight: 600 }}>校验未通过</p><ul style={{ fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>{(modal.check?.issues || []).map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></>}
+      {(modal.check?.valid ?? modal.check?.ok)
+        ? <><p style={{ color: 'var(--ok)', fontWeight: 600 }}>校验通过</p><p className="muted" style={{ fontSize: 13 }}>题型数量与分值均满足，总分 {fmtScore(modal.check.total_score_x100 != null ? modal.check.total_score_x100 / 100 : (modal.check.total ?? 0))} 分。</p></>
+        : <><p style={{ color: 'var(--bad)', fontWeight: 600 }}>校验未通过</p><ul style={{ fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>{(modal.check?.issues || (modal.check?.reason ? [modal.check.reason] : [])).map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></>}
     </Modal>}
     {modal?.kind === 'preview' && <Modal wide title={`试卷预览 · ${modal.paper?.name}`} subtitle="考生视角，不含正确答案与解析" onClose={() => setModal(null)}
       footer={<button className="btn" onClick={() => setModal(null)}>关闭</button>}>

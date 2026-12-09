@@ -10,7 +10,7 @@ use potato_entity::exam_candidate;
 
 use crate::dto::{
     CandidateRequest, CopyCandidatesRequest, ExamRequest, GradeByPersonRequest,
-    GradeByQuestionRequest, IdDto, RetakeDto,
+    GradeByQuestionRequest, GradingModeDto, IdDto, PassFilterDto, RetakeDto,
 };
 use crate::error::{into_json, ApiError, ApiResult};
 use crate::middleware::Admin;
@@ -41,7 +41,9 @@ pub async fn list_exams(
     Query(query): Query<ExamQuery>,
 ) -> ApiResult<potato_types::Page<ExamDto>> {
     let filter = repos::exam::ExamFilter { kw: query.kw };
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
     let (items, total) = repos::exam::list(&state.db, filter, query.page, query.page_size).await?;
+    let page = repos::clamp_page(page, total, page_size);
     let mut dtos = Vec::with_capacity(items.len());
     for e in items {
         let roster = repos::exam::count_candidates(&state.db, e.id).await?;
@@ -70,8 +72,8 @@ pub async fn list_exams(
     Ok(Json(potato_types::ok(potato_types::Page::new(
         dtos,
         total,
-        query.page.max(1),
-        if query.page_size == 0 { 10 } else { query.page_size },
+        page,
+        page_size,
     ))))
 }
 
@@ -207,7 +209,7 @@ pub async fn publish_exam(
     }
     let ongoing = now >= earliest;
     let exam = repos::exam::publish(&state.db, id, &template, ongoing).await?;
-    write_audit(&state, &admin.0, "发布考试", &id.to_string());
+    write_audit(&state, &admin.0, potato_entity::enums::AuditAction::PublishExam, &id.to_string());
     into_json(IdDto { id: exam.id })
 }
 
@@ -217,23 +219,27 @@ pub async fn close_exam(
     admin: Admin,
     Path(id): Path<i32>,
 ) -> ApiResult<IdDto> {
-    let summary = repos::sheet::grading_summary(&state.db, id).await?;
-    let exam = repos::exam::close(&state.db, id, summary.pending > 0).await?;
-    write_audit(&state, &admin.0, "结束考试", &id.to_string());
+    let unfinished = repos::sheet::count_unfinished(&state.db, id).await?;
+    let exam = repos::exam::close(&state.db, id, unfinished > 0).await?;
+    write_audit(&state, &admin.0, potato_entity::enums::AuditAction::CloseExam, &id.to_string());
     into_json(IdDto { id: exam.id })
 }
 
 /// 写审计日志（非阻塞失败忽略）。
-fn write_audit(state: &AppState, admin: &AdminSession, action: &str, target: &str) {
+fn write_audit(
+    state: &AppState,
+    admin: &AdminSession,
+    action: potato_entity::enums::AuditAction,
+    target: &str,
+) {
     let db = state.db.clone();
     let operator = admin.username.clone();
-    let action = action.to_owned();
     let target = target.to_owned();
     tokio::spawn(async move {
         let _ = repos::admin::insert_audit(
             &db,
             &operator,
-            potato_entity::enums::AuditAction::parse(&action),
+            action,
             Some(&target),
             None,
             None,
@@ -380,8 +386,8 @@ pub async fn copy_candidates(
 #[derive(Debug, Deserialize)]
 pub struct GradingQuery {
     /// 视图模式。
-    #[serde(default = "person_mode")]
-    pub mode: String,
+    #[serde(default)]
+    pub mode: GradingModeDto,
     /// 关键词。
     #[serde(default)]
     pub kw: Option<String>,
@@ -391,10 +397,6 @@ pub struct GradingQuery {
     /// 每页条数。
     #[serde(default)]
     pub page_size: u64,
-}
-
-fn person_mode() -> String {
-    "person".to_owned()
 }
 
 /// 阅卷汇总与列表。
@@ -419,14 +421,15 @@ pub async fn grading(
     Path(id): Path<i32>,
     Query(query): Query<GradingQuery>,
 ) -> ApiResult<serde_json::Value> {
-    let page_size = if query.page_size == 0 { 10 } else { query.page_size };
-    if query.mode == "question" {
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
+    if query.mode == GradingModeDto::Question {
         let (items, total) = repos::sheet::grading_by_question(&state.db, id, query.page, page_size).await?;
+        let page = repos::clamp_page(page, total, page_size);
         let summary = repos::sheet::grading_summary(&state.db, id).await?;
         return into_json(serde_json::json!({
             "items": items,
             "total": total,
-            "page": query.page.max(1),
+            "page": page,
             "page_size": page_size,
             "summary": summary,
         }));
@@ -439,10 +442,11 @@ pub async fn grading(
         page_size,
     )
     .await?;
+    let page = repos::clamp_page(page, total, page_size);
     into_json(serde_json::json!({
         "items": items,
         "total": total,
-        "page": query.page.max(1),
+        "page": page,
         "page_size": page_size,
         "summary": summary,
     }))
@@ -455,8 +459,6 @@ pub async fn grade_by_person(
     Path(id): Path<i32>,
     Json(body): Json<GradeByPersonRequest>,
 ) -> ApiResult<serde_json::Value> {
-    let sheet = repos::sheet::find_sheet(&state.db, id, 0).await?;
-    let _ = sheet;
     let mut graded = 0;
     for score in &body.scores {
         let item = repos::sheet::find_item_by_public_id(&state.db, &score.item_public_id)
@@ -481,7 +483,7 @@ pub async fn grade_by_person(
         .await?;
         graded += 1;
     }
-    write_audit(&state, &admin.0, "提交阅卷", &id.to_string());
+    write_audit(&state, &admin.0, potato_entity::enums::AuditAction::SubmitGrading, &id.to_string());
     into_json(serde_json::json!({ "graded": graded }))
 }
 
@@ -513,7 +515,7 @@ pub async fn grade_by_question(
         scores.push((item.public_id, score.score, score.comment.clone()));
     }
     let count = repos::sheet::grade_items_batch(&state.db, scores, admin.0.id).await?;
-    write_audit(&state, &admin.0, "批量阅卷", &id.to_string());
+    write_audit(&state, &admin.0, potato_entity::enums::AuditAction::BatchGrading, &id.to_string());
     into_json(serde_json::json!({ "graded": count }))
 }
 
@@ -566,7 +568,7 @@ pub struct ResultQuery {
     pub kw: Option<String>,
     /// 及格筛选。
     #[serde(default)]
-    pub pass: Option<String>,
+    pub pass: PassFilterDto,
     /// 页码。
     #[serde(default = "first_page")]
     pub page: u64,
@@ -582,20 +584,21 @@ pub async fn results(
     Path(id): Path<i32>,
     Query(query): Query<ResultQuery>,
 ) -> ApiResult<serde_json::Value> {
-    let page_size = if query.page_size == 0 { 10 } else { query.page_size };
+    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
     let (items, total, stats) = repos::sheet::results(
         &state.db,
         id,
         query.kw.as_deref(),
-        query.pass.as_deref(),
+        Some(query.pass.as_str()),
         query.page,
         page_size,
     )
     .await?;
+    let page = repos::clamp_page(page, total, page_size);
     into_json(serde_json::json!({
         "items": items,
         "total": total,
-        "page": query.page.max(1),
+        "page": page,
         "page_size": page_size,
         "stats": stats,
     }))

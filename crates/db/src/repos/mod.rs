@@ -27,7 +27,7 @@ pub fn now_rfc3339() -> String {
 pub fn parse_rfc3339(s: &str) -> potato_core::AppResult<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(s)
         .map(|dt| dt.with_timezone(&chrono::Utc))
-        .map_err(|_| potato_core::AppError::Internal(format!("时间格式错误: {s}")))
+        .map_err(|_| potato_core::AppError::BadRequest(format!("时间格式错误: {s}")))
 }
 
 /// 生成 26 位 ULID。
