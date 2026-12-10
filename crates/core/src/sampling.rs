@@ -1,7 +1,8 @@
 //! 卷面冻结、抽题、统计与安全视图。
 //!
-//! 抽题以账号为确定性种子，同一账号重复抽题结果相同，不同账号题量与结构一致；
-//! 固定题和自建题对所有账号相同。安全视图剥离答案字段，供下发与预览使用。
+//! 抽题以调用方给定的种子做确定性洗牌：同一种子重复抽题结果相同，不同种子顺序不同，
+//! 题量与结构只由卷面决定。固定题和自建题的题目内容对所有种子相同。
+//! 安全视图剥离答案字段，供下发与预览使用。
 
 use std::collections::HashMap;
 use std::fmt;
@@ -393,9 +394,9 @@ struct DeterministicRng {
 }
 
 impl DeterministicRng {
-    fn from_account(account: &str) -> Self {
+    fn from_seed(seed: &str) -> Self {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in account.as_bytes() {
+        for b in seed.as_bytes() {
             hash ^= *b as u64;
             hash = hash.wrapping_mul(0x100_0000_01b3);
         }
@@ -521,12 +522,12 @@ pub fn preview_paper(paper: &FrozenPaper) -> PaperPreview {
     }
 }
 
-/// 从冻结卷面抽题，返回按题目顺序排列的快照；账号决定随机部分的洗牌结果。
+/// 从冻结卷面抽题，返回按题目顺序排列的快照；种子决定随机部分的洗牌结果。
 ///
 /// 固定题和自建题的分值取条目中的 `score_x100`，随机题的分值取 `per_score_x100`。
 /// 题目乱序与选项乱序开关分别作用于最终题目顺序和每题选项顺序。
-pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQuestion>> {
-    let mut rng = DeterministicRng::from_account(account);
+pub fn sample_paper_with_seed(paper: &FrozenPaper, seed: &str) -> AppResult<Vec<FrozenQuestion>> {
+    let mut rng = DeterministicRng::from_seed(seed);
     let mut parts: Vec<&FrozenPart> = paper.parts.iter().collect();
     parts.sort_by_key(|p| p.sort);
 
@@ -579,6 +580,14 @@ pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQ
         }
     }
     Ok(questions)
+}
+
+/// 以考生账号为种子的抽题入口，同一账号重复抽题顺序一致。
+///
+/// 答卷场景使用 [`sample_paper_with_seed`]，种子由账号与答卷标识组成，
+/// 使同一考生的不同答卷顺序不同。
+pub fn sample_paper(paper: &FrozenPaper, account: &str) -> AppResult<Vec<FrozenQuestion>> {
+    sample_paper_with_seed(paper, account)
 }
 
 /// 校验卷面条目、随机池题量和总分；及格线由考试配置持有，不在本结构中。
@@ -764,6 +773,80 @@ mod tests {
         assert_eq!(a[0].score_x100, 2000);
         assert_eq!(a.last().unwrap().stem, b.last().unwrap().stem);
         assert!(a.iter().all(|q| q.score_x100 > 0));
+    }
+
+    /// 四个选项的单选快照，种子差异同时影响题目顺序和选项顺序。
+    fn q4(label: &str) -> FrozenQuestion {
+        FrozenQuestion {
+            public_id: format!("q-{}", label),
+            question_id: None,
+            qtype: QuestionType::Radio,
+            stem: format!("题干 {}", label),
+            options: ["A", "B", "C", "D"]
+                .iter()
+                .map(|l| FrozenOption {
+                    label: (*l).to_owned(),
+                    content: format!("选项{}{}", l, label),
+                    is_correct: *l == "A",
+                })
+                .collect(),
+            answer: vec!["A".into()],
+            analysis: "解析".into(),
+            score_x100: 1000,
+            difficulty: Difficulty::Easy,
+        }
+    }
+
+    fn shuffle_paper() -> FrozenPaper {
+        let mut p = paper(
+            (1..=6)
+                .map(|i| FrozenPart {
+                    kind: PartKind::Fixed,
+                    score_x100: 1000,
+                    per_score_x100: 0,
+                    count: 0,
+                    bank_id: None,
+                    question_type: None,
+                    difficulty: None,
+                    question: Some(q4(&format!("f{}", i))),
+                    pool: vec![],
+                    sort: i,
+                })
+                .collect(),
+            6000,
+        );
+        p.shuffle_questions = true;
+        p.shuffle_options = true;
+        p
+    }
+
+    fn shape(questions: &[FrozenQuestion]) -> String {
+        questions
+            .iter()
+            .map(|q| {
+                let labels: Vec<&str> = q.options.iter().map(|o| o.label.as_str()).collect();
+                format!("{}[{}]", q.public_id, labels.join(","))
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    #[test]
+    fn different_seeds_change_question_and_option_order() {
+        let p = shuffle_paper();
+        let a = sample_paper_with_seed(&p, "A001:seed1").unwrap();
+        let b = sample_paper_with_seed(&p, "A001:seed2").unwrap();
+        assert_eq!(a.len(), 6);
+        assert_eq!(b.len(), 6);
+        assert_ne!(shape(&a), shape(&b), "不同种子应产生不同顺序");
+    }
+
+    #[test]
+    fn same_seed_produces_identical_sample() {
+        let p = shuffle_paper();
+        let a = sample_paper_with_seed(&p, "A001:seed1").unwrap();
+        let b = sample_paper_with_seed(&p, "A001:seed1").unwrap();
+        assert_eq!(shape(&a), shape(&b));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! 答卷 / 逐题答案 / 判分结果 / 阅卷 / 成绩 仓储。
 
-use potato_core::sampling::{FrozenQuestion, sample_paper};
+use potato_core::sampling::{sample_paper_with_seed, FrozenQuestion};
 use potato_core::{AppError, AppResult};
 use potato_entity::{
     answer_item, answer_sheet, exam, exam_candidate, exam_event,
@@ -52,13 +52,15 @@ pub async fn start_or_get_sheet(
     )
     .map_err(|_| AppError::Internal("卷面模板 JSON 非法".into()))?;
 
-    let sampled = sample_paper(&frozen, &candidate.account)?;
+    let sheet_public_id = new_ulid();
+    let seed = format!("{}:{}", candidate.account, sheet_public_id);
+    let sampled = sample_paper_with_seed(&frozen, &seed)?;
     let snapshot = serde_json::to_string(&sampled)
         .map_err(|e| AppError::Internal(format!("快照序列化失败: {e}")))?;
     let now = now_rfc3339();
     let txn = db.begin().await.map_err(map_err)?;
     let sheet = answer_sheet::ActiveModel {
-        public_id: Set(new_ulid()),
+        public_id: Set(sheet_public_id),
         exam_id: Set(exam_model.id),
         candidate_id: Set(candidate.id),
         paper_snapshot: Set(snapshot),
@@ -422,10 +424,15 @@ pub async fn reset_for_rescore(db: &DatabaseConnection, sheet_id: i32) -> AppRes
     Ok(())
 }
 
-/// 补考：作废旧答卷（物理删除答卷与答案项，归档事件保留）、attempts_used += 1。
+/// 补考：作废旧答卷（答卷、答案项、行为事件删除），attempts_used += 1。
 pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) -> AppResult<()> {
     let txn = db.begin().await.map_err(map_err)?;
     if let Some(sheet) = find_sheet(&txn, exam_id, candidate_id).await? {
+        exam_event::Entity::delete_many()
+            .filter(exam_event::Column::SheetId.eq(sheet.id))
+            .exec(&txn)
+            .await
+            .map_err(map_err)?;
         answer_item::Entity::delete_many()
             .filter(answer_item::Column::SheetId.eq(sheet.id))
             .exec(&txn)
@@ -1214,5 +1221,74 @@ mod tests {
         assert_eq!(got.objective_score_x100, 2000, "少选无错选按 partial 得半分");
         let item = items_of(&db, sheet.id).await.unwrap().remove(0);
         assert_eq!(item.is_correct, Some(0), "半分不计为正确");
+    }
+
+    #[tokio::test]
+    async fn retake_deletes_behavior_events_with_old_sheet() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = submitted_sheet(
+            &db,
+            e.id,
+            c.id,
+            &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))],
+        )
+        .await;
+        let old_sheet_id = sheet.id;
+        record_event(&db, old_sheet_id, "switch_screen", None)
+            .await
+            .expect("记切屏事件");
+        record_event(&db, old_sheet_id, "switch_screen", None)
+            .await
+            .expect("记切屏事件");
+        assert_eq!(switch_count(&db, old_sheet_id).await.unwrap(), 2);
+
+        retake(&db, e.id, c.id).await.expect("补考");
+
+        assert_eq!(
+            switch_count(&db, old_sheet_id).await.unwrap(),
+            0,
+            "旧答卷的行为事件随答卷删除"
+        );
+        assert!(
+            answer_sheet::Entity::find_by_id(old_sheet_id)
+                .one(&db)
+                .await
+                .unwrap()
+                .is_none(),
+            "旧答卷已删除"
+        );
+        assert!(items_of(&db, old_sheet_id).await.unwrap().is_empty(), "旧答案项已删除");
+        let candidate = exam_candidate::Entity::find_by_id(c.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(candidate.attempts_used, 1);
+
+        // 新答卷复用同一 rowid 时，不应继承旧答卷的切屏事件。
+        let reused = answer_sheet::ActiveModel {
+            id: Set(old_sheet_id),
+            public_id: Set(new_ulid()),
+            exam_id: Set(e.id),
+            candidate_id: Set(c.id),
+            paper_snapshot: Set("[]".to_owned()),
+            started_at: Set(now_rfc3339()),
+            submit_at: Set(None),
+            submit_type: Set(None),
+            objective_score_x100: Set(0),
+            subjective_score_x100: Set(0),
+            total_score_x100: Set(0),
+            is_pass: Set(None),
+            status: Set(SHEET_IN_PROGRESS),
+            score_attempts: Set(0),
+            score_error: Set(None),
+            graded_at: Set(None),
+        }
+        .insert(&db)
+        .await
+        .expect("建新答卷");
+        assert_eq!(reused.id, old_sheet_id);
+        assert_eq!(switch_count(&db, reused.id).await.unwrap(), 0);
     }
 }
