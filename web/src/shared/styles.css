@@ -328,11 +328,13 @@ td b{color:var(--ink);font-weight:600}
   .exam-wrap.answering .ph-body{flex:1;min-height:0;height:auto;max-height:none;overflow-y:auto}
   .exam-wrap.answering .ph-foot{padding:10px 16px}
 
-  /* 右栏：三张卡，操作卡贴底 */
+  /* 右栏：三张卡按 gap 正常排列，操作卡紧跟答题卡，不贴底 */
   .exam-wrap.answering .exam-side{height:100%;overflow-y:auto}
   .exam-wrap.answering .exam-side .side-sheet{flex:0 1 auto;min-height:0;overflow-y:auto}
-  .exam-wrap.answering .exam-side .side-actions{display:flex;gap:10px;margin-top:auto;flex:0 0 auto}
-  .exam-wrap.answering .exam-side .side-actions .btn{flex:1;padding:11px 12px;font-size:14px}
+  .exam-wrap.answering .exam-side .side-actions{display:flex;gap:10px;flex:0 0 auto}
+  /* 两个按钮统一描边宽度，避免次按钮的 1px 边框让等分出现 1~2px 偏差 */
+  .exam-wrap.answering .exam-side .side-actions .btn{flex:1;padding:11px 12px;font-size:14px;border:1px solid transparent}
+  .exam-wrap.answering .exam-side .side-actions .btn.sec{border-color:var(--line)}
   .exam-wrap.answering .ph-foot .foot-actions{display:none}
 }
 
