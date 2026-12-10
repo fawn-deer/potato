@@ -236,19 +236,20 @@ export function ExamApp({ publicId }: { publicId?: string }) {
                   <textarea placeholder="请在此作答，不超过 500 字" value={String(answers[cur.item_public_id] || '')} onChange={e => answer(cur, e.target.value)} />
                   <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>主观题由阅卷人评分，交卷后先显示客观题得分。</div>
                 </>
-                : (cur.options || []).map(o => {
+                : (cur.options || []).map((o, oi) => {
                   const val = answers[cur.item_public_id];
-                  const on = Array.isArray(val) && val.includes(o.label || o.k || '');
-                  return <div key={o.label || o.k} className={'opt' + ((cur.type || cur.qtype) === 'multiple' ? ' multi' : '') + (on ? ' on' : '')}
+                  const raw = o.label || o.k || '';
+                  const on = Array.isArray(val) && val.includes(raw);
+                  return <div key={raw} className={'opt' + ((cur.type || cur.qtype) === 'multiple' ? ' multi' : '') + (on ? ' on' : '')}
                     onClick={() => {
                       if ((cur.type || cur.qtype) === 'multiple') {
                         const curArr = Array.isArray(val) ? val.slice() : [];
-                        const i = curArr.indexOf(o.label || o.k || '');
-                        if (i >= 0) curArr.splice(i, 1); else curArr.push(o.label || o.k || '');
+                        const i = curArr.indexOf(raw);
+                        if (i >= 0) curArr.splice(i, 1); else curArr.push(raw);
                         answer(cur, curArr);
-                      } else answer(cur, [o.label || o.k || '']);
+                      } else answer(cur, [raw]);
                     }}>
-                    <span className="bx">✓</span><span><b style={{ marginRight: 6 }}>{o.label || o.k}</b>{o.content}</span>
+                    <span className="bx">✓</span><span><b style={{ marginRight: 6 }}>{String.fromCharCode(65 + oi)}</b>{o.content}</span>
                   </div>;
                 })}
             </div>

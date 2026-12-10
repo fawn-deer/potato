@@ -325,15 +325,15 @@ pub async fn score_sheet(
     }
     // 判分是纯函数调用；仅把结果逐题落库。任何错误计入 score_attempts。
     let scoring = async {
-        let snapshot: Vec<FrozenQuestion> = serde_json::from_str(&sheet.paper_snapshot)
-            .map_err(|_| AppError::Internal("答卷快照 JSON 非法".into()))?;
         let items = items_of(db, sheet.id).await?;
         let mut objective = 0i64;
         let mut has_subjective = false;
         let mut updates: Vec<answer_item::ActiveModel> = Vec::new();
         for item in &items {
-            let q = snapshot.iter().find(|f| f.question_id == item.question_id && f.question_id.is_some());
-            let Some(q) = q else { continue };
+            // 逐题按自身快照判分：自建题 question_id 为空，无法用卷面快照的 question_id 匹配。
+            let Ok(q) = serde_json::from_str::<FrozenQuestion>(&item.question_snapshot) else {
+                continue;
+            };
             let is_subjective = q.qtype == potato_core::sampling::QuestionType::Essay;
             if is_subjective {
                 has_subjective = true;
@@ -1002,4 +1002,217 @@ pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<
     rows.sort_by(|a, b| b.answered.cmp(&a.answered));
     rows.truncate(12);
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use potato_core::sampling::{Difficulty, FrozenOption, QuestionType};
+    use sea_orm_migration::MigratorTrait;
+
+    /// 建库并执行迁移。
+    async fn test_db() -> DatabaseConnection {
+        let conn = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("连接内存库");
+        potato_migration::Migrator::up(&conn, None)
+            .await
+            .expect("执行迁移");
+        conn
+    }
+
+    /// 单选快照：A 为正确选项，其余为错误选项。
+    fn radio_snapshot(question_id: Option<i32>, score_x100: i64) -> FrozenQuestion {
+        FrozenQuestion {
+            public_id: new_ulid(),
+            question_id,
+            qtype: QuestionType::Radio,
+            stem: "单选题题干".to_owned(),
+            options: ["A", "B", "C", "D"]
+                .iter()
+                .map(|label| FrozenOption {
+                    label: (*label).to_owned(),
+                    content: format!("选项 {label}"),
+                    is_correct: *label == "A",
+                })
+                .collect(),
+            answer: vec!["A".to_owned()],
+            analysis: "解析".to_owned(),
+            score_x100,
+            difficulty: Difficulty::Easy,
+        }
+    }
+
+    /// 建一场考试，返回 (考试, 考生)。
+    async fn test_exam(
+        db: &DatabaseConnection,
+        pass_score_x100: i64,
+    ) -> (exam::Model, exam_candidate::Model) {
+        let paper = super::super::paper::create(db, "单元测试卷", 10000)
+            .await
+            .expect("建试卷");
+        let now = chrono::Utc::now();
+        let e = super::super::exam::create(
+            db,
+            super::super::exam::NewExam {
+                name: "单元测试考试".to_owned(),
+                session_name: "第 1 场".to_owned(),
+                paper_id: paper.id,
+                earliest_enter_at: (now - chrono::Duration::hours(1)).to_rfc3339(),
+                latest_enter_at: (now + chrono::Duration::hours(1)).to_rfc3339(),
+                duration_minutes: 60,
+                notice: None,
+                pass_score_x100,
+                unified_password_hash: "not-used".to_owned(),
+                multi_score_strategy: None,
+            },
+        )
+        .await
+        .expect("建考试");
+        let c = super::super::exam::add_candidate(db, e.id, "张伟", "A001", None)
+            .await
+            .expect("加名单");
+        (e, c)
+    }
+
+    /// 建一张已交卷的答卷，逐题写入快照与作答。
+    async fn submitted_sheet(
+        db: &DatabaseConnection,
+        exam_id: i32,
+        candidate_id: i32,
+        items: &[(FrozenQuestion, Option<&str>)],
+    ) -> answer_sheet::Model {
+        let sheet = answer_sheet::ActiveModel {
+            public_id: Set(new_ulid()),
+            exam_id: Set(exam_id),
+            candidate_id: Set(candidate_id),
+            paper_snapshot: Set(serde_json::to_string(&items.iter().map(|(q, _)| q).collect::<Vec<_>>()).unwrap()),
+            started_at: Set(now_rfc3339()),
+            submit_at: Set(Some(now_rfc3339())),
+            submit_type: Set(Some(SubmitType::Manual)),
+            objective_score_x100: Set(0),
+            subjective_score_x100: Set(0),
+            total_score_x100: Set(0),
+            is_pass: Set(None),
+            status: Set(SHEET_SUBMITTED),
+            score_attempts: Set(0),
+            score_error: Set(None),
+            graded_at: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("建答卷");
+        for (q, answer) in items {
+            answer_item::ActiveModel {
+                public_id: Set(new_ulid()),
+                sheet_id: Set(sheet.id),
+                question_id: Set(q.question_id),
+                question_snapshot: Set(serde_json::to_string(q).unwrap()),
+                answer: Set(answer.map(str::to_owned)),
+                score_x100: Set(None),
+                is_correct: Set(None),
+                graded_by: Set(None),
+                graded_at: Set(None),
+                comment: Set(None),
+                ..Default::default()
+            }
+            .insert(db)
+            .await
+            .expect("建答案项");
+        }
+        sheet
+    }
+
+    #[tokio::test]
+    async fn score_sheet_grades_adhoc_question_without_question_id() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        // 自建题：question_id 为空，卷面快照为空数组。
+        let sheet = submitted_sheet(&db, e.id, c.id, &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))]).await;
+        score_sheet(&db, sheet.id, "no_partial").await.expect("判分");
+
+        let got = answer_sheet::Entity::find_by_id(sheet.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.objective_score_x100, 10000, "自建题单选答对应得满分");
+        assert_eq!(got.total_score_x100, 10000);
+        assert_eq!(got.is_pass, Some(1));
+        assert_eq!(got.status, SHEET_GRADED);
+        let item = items_of(&db, sheet.id).await.unwrap().remove(0);
+        assert_eq!(item.score_x100, Some(10000));
+        assert_eq!(item.is_correct, Some(1));
+    }
+
+    #[tokio::test]
+    async fn score_sheet_gives_zero_for_wrong_adhoc_answer() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = submitted_sheet(&db, e.id, c.id, &[(radio_snapshot(None, 10000), Some(r#"["B"]"#))]).await;
+        score_sheet(&db, sheet.id, "no_partial").await.expect("判分");
+
+        let got = answer_sheet::Entity::find_by_id(sheet.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.objective_score_x100, 0);
+        assert_eq!(got.total_score_x100, 0);
+        assert_eq!(got.is_pass, Some(0));
+        let item = items_of(&db, sheet.id).await.unwrap().remove(0);
+        assert_eq!(item.score_x100, Some(0));
+        assert_eq!(item.is_correct, Some(0));
+    }
+
+    #[tokio::test]
+    async fn score_sheet_still_grades_bank_question_and_skips_essay() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let mut essay = radio_snapshot(None, 2000);
+        essay.qtype = QuestionType::Essay;
+        essay.options = vec![];
+        essay.answer = vec![];
+        let sheet = submitted_sheet(
+            &db,
+            e.id,
+            c.id,
+            &[
+                (radio_snapshot(Some(7), 3000), Some(r#"["A"]"#)),
+                (essay, Some(r#"["我的答案"]"#)),
+            ],
+        )
+        .await;
+        score_sheet(&db, sheet.id, "no_partial").await.expect("判分");
+
+        let got = answer_sheet::Entity::find_by_id(sheet.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.objective_score_x100, 3000, "题库题判分不受影响");
+        assert_eq!(got.status, SHEET_PENDING, "含主观题进入待阅卷");
+        assert_eq!(got.total_score_x100, 0, "主观题未阅时不结算总分");
+    }
+
+    #[tokio::test]
+    async fn score_sheet_honors_multi_strategy_for_adhoc_question() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let mut q = radio_snapshot(None, 4000);
+        q.qtype = QuestionType::Multiple;
+        q.answer = vec!["A".to_owned(), "C".to_owned()];
+        let sheet = submitted_sheet(&db, e.id, c.id, &[(q, Some(r#"["A"]"#))]).await;
+
+        score_sheet(&db, sheet.id, "partial").await.expect("判分");
+        let got = answer_sheet::Entity::find_by_id(sheet.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.objective_score_x100, 2000, "少选无错选按 partial 得半分");
+        let item = items_of(&db, sheet.id).await.unwrap().remove(0);
+        assert_eq!(item.is_correct, Some(0), "半分不计为正确");
+    }
 }
