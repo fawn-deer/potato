@@ -273,6 +273,8 @@ td b{color:var(--ink);font-weight:600}
 .toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%) translateY(12px);background:#101724;color:#fff;padding:11px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:80vw}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .exam-side{display:none}
+.foot-actions{display:flex;gap:10px}
+.side-actions{display:none}
 .nav-row{display:flex;gap:10px}
 .nav-btn{flex:0 0 auto;min-width:52px;font-size:16px;line-height:1.2;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .nav-btn .lbl{display:none}
@@ -312,13 +314,26 @@ td b{color:var(--ink);font-weight:600}
 @media (min-width:900px){
   .exam-wrap{display:flex;justify-content:center;align-items:flex-start;gap:24px;padding:40px 24px;min-height:100vh;background:var(--bg)}
   .exam-wrap.answering .phone{width:min(880px,calc(100% - 344px));background:#fff;border-radius:18px;border:1px solid var(--line);box-shadow:var(--shadow)}
-  .exam-side{display:flex;flex-direction:column;gap:16px;width:320px;flex:0 0 320px;position:sticky;top:40px}
+  .exam-side{display:flex;flex-direction:column;gap:16px;width:320px;flex:0 0 320px;position:sticky;top:0}
   .exam-side .sheet-grid{grid-template-columns:repeat(5,1fr)}
   .exam-wrap.answering .h5-head .timer-row{display:none}
   .ph-foot .foot-sheet{display:none}
   .exam-wrap.answering .ph-foot .nav-row{gap:16px}
   .exam-wrap.answering .ph-foot .nav-btn{flex:1;min-width:0;font-size:14.5px;padding:11px 16px}
   .exam-wrap.answering .ph-foot .nav-btn .lbl{display:inline}
+
+  /* 满高布局：卡片=视口高，题目内部滚动 */
+  .exam-wrap.answering{height:100vh;padding:20px 24px;align-items:stretch;overflow:hidden;flex-wrap:nowrap}
+  .exam-wrap.answering .phone{height:100%;max-height:100%;display:flex;flex-direction:column;overflow:hidden}
+  .exam-wrap.answering .ph-body{flex:1;min-height:0;height:auto;max-height:none;overflow-y:auto}
+  .exam-wrap.answering .ph-foot{padding:10px 16px}
+
+  /* 右栏：三张卡，操作卡贴底 */
+  .exam-wrap.answering .exam-side{height:100%;overflow-y:auto}
+  .exam-wrap.answering .exam-side .side-sheet{flex:0 1 auto;min-height:0;overflow-y:auto}
+  .exam-wrap.answering .exam-side .side-actions{display:flex;gap:10px;margin-top:auto;flex:0 0 auto}
+  .exam-wrap.answering .exam-side .side-actions .btn{flex:1;padding:11px 12px;font-size:14px}
+  .exam-wrap.answering .ph-foot .foot-actions{display:none}
 }
 
 /* ---------- antd 组件最小适配 ---------- */

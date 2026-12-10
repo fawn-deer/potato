@@ -206,6 +206,12 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   const answeredCount = questions.filter(q => isAnswered(q, answers[q.item_public_id])).length;
   const cur = questions[idx];
 
+  // 保存 / 交卷：移动端在底部条、PC 在右侧操作卡，两处复用同一份 JSX
+  const actionButtons = (<>
+    <button className="btn sec" style={{ flex: 1 }} onClick={() => { saveProgress(); toast('进度已保存'); }}>保存</button>
+    <button className="btn" style={{ flex: 1 }} onClick={() => openSubmitModal(questions, answers, () => doSubmit('manual'), () => {})}>交卷</button>
+  </>);
+
   return (
     <div className={'exam-wrap' + (step === 'answering' ? ' answering' : '')}>
       <div className="phone">
@@ -298,9 +304,8 @@ export function ExamApp({ publicId }: { publicId?: string }) {
               <span className="lbl">下一题</span><span className="ar">→</span>
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button className="btn sec" style={{ flex: 1 }} onClick={() => { saveProgress(); toast('进度已保存'); }}>保存</button>
-            <button className="btn" style={{ flex: 1 }} onClick={() => openSubmitModal(questions, answers, () => doSubmit('manual'), () => {})}>交卷</button>
+          <div className="foot-actions">
+            {actionButtons}
           </div>
         </div>}
       </div>
@@ -309,16 +314,20 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           <div className={'side-clock' + (remain <= 300 ? ' low' : '')}>{fmtClock(remain)}</div>
           <div className="side-prog">已答 {answeredCount} / {questions.length} · 第 {idx + 1} 题</div>
         </div>
-        <div className="side-card">
+        <div className="side-card side-sheet">
           <div className="side-title">答题卡</div>
           <div className="side-legend">右上角小旗为标记题 · ← → 键切题</div>
           <div className="sheet-grid">
             {questions.map((q, i) => {
               const cls = (isAnswered(q, answers[q.item_public_id]) ? 'done ' : '') + (marked[q.item_public_id] ? 'mark ' : '') + (i === idx ? 'cur' : '');
-              return <button key={q.item_public_id} className={cls} onClick={() => { setIdx(i); saveProgress({ idx: i }); }}>{i + 1}</button>;
+              return <button key={q.item_public_id} className={cls} onClick={() => {
+                setIdx(i); saveProgress({ idx: i });
+                const b = document.getElementById('phBody'); if (b) b.scrollTop = 0;
+              }}>{i + 1}</button>;
             })}
           </div>
         </div>
+        <div className="side-card side-actions">{actionButtons}</div>
       </aside>}
       {step === 'sheet' && <SheetModal questions={questions} answers={answers} marked={marked} idx={idx} onClose={() => setStep('answering')}
         onJump={i => { setIdx(i); setStep('answering'); }}
