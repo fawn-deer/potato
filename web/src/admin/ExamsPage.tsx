@@ -540,7 +540,7 @@ function ImportRoster({ exam, onClose, onDone }: {
       >
         <p className="ant-upload-drag-icon"><UploadOutlined /></p>
         <p className="ant-upload-text">点击或拖拽 Excel 文件到此处</p>
-        <p className="ant-upload-hint">表头包含姓名、账号、部门三列；已存在的账号自动跳过</p>
+        <p className="ant-upload-hint">表头包含姓名、账号；部门选填，可留空；已存在的账号自动跳过</p>
       </Upload.Dragger>
       <div style={{ marginTop: 8 }}>
         <Button type="link" size="small" icon={<DownloadOutlined />} onClick={downloadTemplate} style={{ paddingInline: 0 }}>下载模板</Button>
@@ -575,7 +575,7 @@ function AddCandidate({ exam, onClose, onSaved }: { exam: ExamDTO; onClose: () =
           </Form.Item>
         </Col>
         <Col span={24}>
-          <Form.Item label="部门">
+          <Form.Item label="部门（选填）">
             <Input value={dept} onChange={e => setDept(e.target.value)} placeholder="可留空" />
           </Form.Item>
         </Col>

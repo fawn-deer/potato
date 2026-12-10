@@ -9,7 +9,7 @@ use potato_entity::enums::{Difficulty, QuestionType};
 
 use rust_xlsxwriter::{Workbook, XlsxError};
 
-/// 从 Excel 字节流解析名单。第一行为表头，列依次为姓名 / 账号 / 部门。
+/// 从 Excel 字节流解析名单。第一行为表头，列依次为姓名 / 账号 / 部门；部门可留空，留空时 dept 为 None。
 pub fn parse_roster(bytes: &[u8]) -> Result<Vec<RosterRow>, AppError> {
     let cursor = Cursor::new(bytes.to_vec());
     let mut workbook: Xlsx<_> = open_workbook_from_rs(cursor)
@@ -221,8 +221,8 @@ pub fn question_template() -> Result<Vec<u8>, AppError> {
     workbook.save_to_buffer().map_err(template_err)
 }
 
-/// 名单导入模板表头：姓名 / 账号 / 部门。
-pub const ROSTER_TEMPLATE_HEADERS: &[&str] = &["姓名", "账号", "部门"];
+/// 名单导入模板表头：姓名 / 账号 / 部门（选填）。
+pub const ROSTER_TEMPLATE_HEADERS: &[&str] = &["姓名", "账号", "部门（选填）"];
 
 /// 生成名单导入模板：表头 + 一行完整示例。
 pub fn roster_template() -> Result<Vec<u8>, AppError> {
@@ -280,6 +280,48 @@ mod tests {
         assert_eq!(rows[0].name, "张三");
         assert_eq!(rows[0].account, "A001");
         assert_eq!(rows[0].dept.as_deref(), Some("生产部"));
+    }
+
+    #[test]
+    fn roster_template_headers_mark_dept_optional() {
+        assert_eq!(ROSTER_TEMPLATE_HEADERS, &["姓名", "账号", "部门（选填）"]);
+        let bytes = roster_template().expect("生成模板");
+        let cursor = Cursor::new(bytes);
+        let mut workbook: Xlsx<_> = open_workbook_from_rs(cursor).expect("打开模板");
+        let sheet = workbook.worksheet_range_at(0).expect("工作表").expect("读取工作表");
+        let header: Vec<String> = sheet
+            .rows()
+            .next()
+            .expect("表头行")
+            .iter()
+            .map(|v| v.as_string().unwrap_or_default())
+            .collect();
+        assert_eq!(header, vec!["姓名", "账号", "部门（选填）"]);
+    }
+
+    #[test]
+    fn roster_import_without_dept_column_parses() {
+        let data: &[&[&str]] = &[
+            &["姓名", "账号", "部门（选填）"],
+            &["李四", "B002"],
+            &["王五", "C003"],
+        ];
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for (r, row) in data.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                let _ = sheet.write_string(r as u32, c as u16, *value);
+            }
+        }
+        let bytes = workbook.save_to_buffer().expect("保存 xlsx");
+        let rows = parse_roster(&bytes).expect("解析");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "李四");
+        assert_eq!(rows[0].account, "B002");
+        assert!(rows[0].dept.is_none());
+        assert_eq!(rows[1].name, "王五");
+        assert_eq!(rows[1].account, "C003");
+        assert!(rows[1].dept.is_none());
     }
 
     #[test]
