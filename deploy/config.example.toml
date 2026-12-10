@@ -21,7 +21,7 @@
 # listen = "0.0.0.0:8080"
 
 # 对外可访问的基础地址，用于生成二维码中的考试链接。
-# 默认: ""（空，未设置）
+# 默认: ""（留空）
 # public_base_url = ""
 
 # ------------------------------------------------------------------------
@@ -42,9 +42,10 @@
 # create_if_missing = true
 
 # 数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。
-# 默认: "sqlite://exam.db"
+# 留空表示在可执行文件同目录创建 exam.db；显式配置的路径（相对或绝对）仍按当前工作目录解析。
+# 默认: ""（留空）
 # 示例: "sqlite://data/exam.db"，"sqlite::memory:"，"postgres://user:pass@host:5432/exam"
-# dsn = "sqlite://exam.db"
+# dsn = ""
 
 # ------------------------------------------------------------------------
 # Redis 配置。
@@ -60,7 +61,7 @@
 # 三种形式：单机 / 主从直连 `redis://host:6379/3`；
 # 主从高可用 `redis-sentinel://host:26379/0?sentinelServiceName=mymaster&node=host2:26379`；
 # 分片 `redis-cluster://host:7000?node=host2:7001&node=host3:7002`。
-# 默认: ""（空，未设置）
+# 默认: ""（留空）
 # url = ""
 
 # ------------------------------------------------------------------------

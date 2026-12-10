@@ -71,15 +71,17 @@ async fn main() -> anyhow::Result<()> {
     init_logging(config.log.format);
     let mode = config.mode.mode;
     let redis_configured = !config.redis.url.trim().is_empty();
+    // 与 DbConn 用同一套解析：留空时数据库落在可执行文件同目录（文件锁也要锁那个目录）。
+    let dsn = potato_db::resolve_dsn_for_current_exe(&config.database.dsn);
     let _file_lock = if mode == RunMode::Standalone {
-        acquire_file_lock(&config.database.dsn)?
+        acquire_file_lock(&dsn)?
     } else {
         None
     };
 
     let db = DbConn::connect_with_mode(
         mode,
-        &config.database.dsn,
+        &dsn,
         redis_configured,
         config.database.create_if_missing,
     )

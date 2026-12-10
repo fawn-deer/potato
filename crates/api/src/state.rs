@@ -437,21 +437,23 @@ pub fn validate_config(cfg: &AppConfig) -> Vec<String> {
         }
     }
 
-    // database.dsn 只接受已知协议前缀。
+    // database.dsn 留空表示使用可执行文件同目录的 exam.db；非空时只接受已知协议前缀。
     let dsn = cfg.database.dsn.trim();
-    match dsn
-        .split_once(':')
-        .map(|(scheme, _)| scheme.to_ascii_lowercase())
-    {
-        Some(scheme)
-            if matches!(
-                scheme.as_str(),
-                "sqlite" | "postgres" | "postgresql" | "mysql"
-            ) => {}
-        Some(scheme) => errors.push(format!(
-            "database.dsn 协议不受支持: {scheme}（仅允许 sqlite / postgres / postgresql / mysql）"
-        )),
-        None => errors.push(format!("database.dsn 缺少协议前缀: {dsn}")),
+    if !dsn.is_empty() {
+        match dsn
+            .split_once(':')
+            .map(|(scheme, _)| scheme.to_ascii_lowercase())
+        {
+            Some(scheme)
+                if matches!(
+                    scheme.as_str(),
+                    "sqlite" | "postgres" | "postgresql" | "mysql"
+                ) => {}
+            Some(scheme) => errors.push(format!(
+                "database.dsn 协议不受支持: {scheme}（仅允许 sqlite / postgres / postgresql / mysql）"
+            )),
+            None => errors.push(format!("database.dsn 缺少协议前缀: {dsn}")),
+        }
     }
 
     // Redis：非空时校验连接串与库号范围，仅做静态解析，不连接。
@@ -478,9 +480,14 @@ pub fn validate_config(cfg: &AppConfig) -> Vec<String> {
         }
     }
 
-    // cluster 模式：禁止 SQLite，必须配置 Redis。
+    // cluster 模式：禁止 SQLite（留空 DSN 即默认 SQLite），必须配置 Redis。
     if cfg.mode.mode == RunMode::Cluster {
-        if dsn.to_ascii_lowercase().starts_with("sqlite:") {
+        if dsn.is_empty() {
+            errors.push(
+                "cluster 模式禁止使用 SQLite（database.dsn 留空会使用可执行文件同目录的 SQLite）"
+                    .to_owned(),
+            );
+        } else if dsn.to_ascii_lowercase().starts_with("sqlite:") {
             errors.push("cluster 模式禁止使用 SQLite".to_owned());
         }
         if redis_url.is_empty() {

@@ -98,6 +98,7 @@ fn default_mode() -> RunMode {
 #[schemars(deny_unknown_fields)]
 pub struct DatabaseConfig {
     /// 数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。
+    /// 留空表示在可执行文件同目录创建 exam.db；显式配置的路径（相对或绝对）仍按当前工作目录解析。
     #[serde(default = "default_dsn")]
     #[schemars(
         example = "sqlite://data/exam.db",
@@ -119,8 +120,9 @@ impl Default for DatabaseConfig {
     }
 }
 
+/// 默认 DSN 为空：表示在可执行文件同目录创建 exam.db（见 `potato_db::resolve_dsn`）。
 fn default_dsn() -> String {
-    "sqlite://exam.db".to_owned()
+    String::new()
 }
 
 fn default_create_if_missing() -> bool {

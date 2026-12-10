@@ -15,9 +15,9 @@
           "default": true
         },
         "dsn": {
-          "description": "数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。",
+          "description": "数据库连接串。SQLite 形如 sqlite://data/exam.db；PostgreSQL/MySQL 使用各自标准 URL。\n留空表示在可执行文件同目录创建 exam.db；显式配置的路径（相对或绝对）仍按当前工作目录解析。",
           "type": "string",
-          "default": "sqlite://exam.db",
+          "default": "",
           "examples": [
             "sqlite://data/exam.db",
             "sqlite::memory:",
@@ -28,7 +28,7 @@
       "additionalProperties": false,
       "default": {
         "create_if_missing": true,
-        "dsn": "sqlite://exam.db"
+        "dsn": ""
       }
     },
     "log": {

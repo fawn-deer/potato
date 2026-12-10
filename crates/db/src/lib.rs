@@ -6,6 +6,45 @@
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use serde::{Deserialize, Serialize};
 
+pub mod dsn;
+pub use dsn::{resolve_dsn, DEFAULT_DB_FILE};
+
+/// 当前可执行文件所在目录；取不到时回退到当前工作目录并告警。
+pub fn exe_dir() -> std::path::PathBuf {
+    let fallback = |reason: &str| -> std::path::PathBuf {
+        tracing::warn!(reason, "无法定位可执行文件所在目录，回退到当前工作目录");
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    };
+    match std::env::current_exe() {
+        Ok(exe) => match exe.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+            _ => fallback("可执行文件路径没有父目录"),
+        },
+        Err(err) => fallback(&format!("获取可执行文件路径失败: {err}")),
+    }
+}
+
+/// 按可执行文件所在目录解析 DSN（留空 = 可执行文件同目录的 exam.db）。
+pub fn resolve_dsn_for_current_exe(dsn: &str) -> String {
+    resolve_dsn(dsn, &exe_dir())
+}
+
+/// 打印最终数据库位置：只对 SQLite 打印文件路径，其它协议只打印协议名（不泄露凭据）。
+fn log_database_target(dsn: &str) {
+    if !dsn.trim_start().to_ascii_lowercase().starts_with("sqlite:") {
+        let scheme = dsn
+            .split_once(':')
+            .map(|(scheme, _)| scheme.to_ascii_lowercase())
+            .unwrap_or_default();
+        tracing::info!(%scheme, "数据库协议");
+        return;
+    }
+    match sqlite_file_path(dsn) {
+        Some(path) => tracing::info!(database = %path.display(), "SQLite 数据库文件"),
+        None => tracing::info!("SQLite 使用内存数据库"),
+    }
+}
+
 /// 运行模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,12 +87,18 @@ impl DbConn {
     /// `redis_configured`：cluster 模式下是否配置了 Redis（由 api 层传入）。
     /// `create_if_missing`：SQLite 文件不存在时是否创建；其他数据库忽略。
     /// standalone 不限制数据库类型；返回 `Err` 时调用方应直接退出进程，不降级。
+    ///
+    /// DSN 留空时按可执行文件所在目录解析为 `sqlite://<exe_dir>/exam.db`；
+    /// 显式配置的连接串原样使用（相对路径仍相对当前工作目录）。
     pub async fn connect_with_mode(
         mode: RunMode,
         dsn: &str,
         redis_configured: bool,
         create_if_missing: bool,
     ) -> anyhow::Result<Self> {
+        let dsn = resolve_dsn_for_current_exe(dsn);
+        log_database_target(&dsn);
+        let dsn = dsn.as_str();
         let is_sqlite = dsn.trim_start().to_lowercase().starts_with("sqlite:");
 
         // 校验：cluster 必须 PG/MySQL 且配置 Redis；standalone 不限制数据库类型。

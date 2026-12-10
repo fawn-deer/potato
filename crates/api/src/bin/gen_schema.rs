@@ -177,7 +177,7 @@ fn default_hint(spec: &Value) -> String {
     }
     match rendered_default {
         None => "# 默认: 不设置".to_owned(),
-        Some(Value::String(text)) if text.is_empty() => "# 默认: \"\"（空，未设置）".to_owned(),
+        Some(Value::String(text)) if text.is_empty() => "# 默认: \"\"（留空）".to_owned(),
         Some(value) => format!("# 默认: {}", render_value(value)),
     }
 }

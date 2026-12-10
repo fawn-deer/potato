@@ -21,7 +21,7 @@ just build                       # 生成配置 schema 并编译后端
 just run                         # 用 deploy/config.dev.toml 启动
 ```
 
-浏览器打开 <http://localhost:8080>。首次启动自动建表并进入 `#/init` 初始化管理员，之后该路由自动跳到后台首页。也可直接跑二进制：`./target/debug/server deploy/config.dev.toml`；不传参数则用内置默认值（`0.0.0.0:8080` + `sqlite://exam.db` + standalone）。standalone 启动时自动执行数据库迁移，cluster 模式必须先跑 `just job-migrate`。
+浏览器打开 <http://localhost:8080>。首次启动自动建表并进入 `#/init` 初始化管理员，之后该路由自动跳到后台首页。也可直接跑二进制：`./target/debug/server deploy/config.dev.toml`；不传参数则用内置默认值（`0.0.0.0:8080` + standalone，SQLite 库文件为 **server 同目录**的 `exam.db`）。standalone 启动时自动执行数据库迁移，cluster 模式必须先跑 `just job-migrate`。
 
 ## 构建
 
@@ -42,7 +42,7 @@ just run                         # 用 deploy/config.dev.toml 启动
 | `server.listen` | `0.0.0.0:8080` | 监听地址，`host:port` |
 | `server.public_base_url` | 空 | 对外基础地址，用于二维码里的考试链接；非空时须为 http(s) 绝对地址 |
 | `mode.mode` | `standalone` | `standalone` / `cluster` |
-| `database.dsn` | `sqlite://exam.db` | sqlite / postgres / postgresql / mysql |
+| `database.dsn` | 留空 | 留空 = 在 **server 可执行文件同目录**创建 `exam.db`；显式配置的相对路径（如 `sqlite://data/exam.db`）仍相对当前工作目录解析。协议只允许 sqlite / postgres / postgresql / mysql |
 | `redis.url` | 空 | 留空用内存 Store；cluster 模式必填 |
 | `redis.database` | 未设置 | 0–15，优先于 URL 路径库号；Redis Cluster 只能为 0 |
 | `security.session_admin_ttl_hours` | `8` | 管理端会话有效期（小时） |
@@ -57,7 +57,7 @@ Redis 支持三种拓扑：`redis://`（单机 / 主从直连）、`redis-sentin
 | `standalone` | SQLite / PostgreSQL / MySQL | 可选 | `server` 启动时自动迁移 |
 | `cluster` | 只能 PostgreSQL / MySQL | **必填** | 启动前必须先 `job migrate`，`server` 不会自动迁移 |
 
-cluster 下用 SQLite 或没配 Redis 会直接拒绝启动，不降级。standalone 使用文件型 SQLite 时会对数据目录取 `exam.db.lock` 排他锁，防止同机起两个实例。生产上先 `./job check-config config.toml` 静态校验配置（不连库不连 Redis），再按模式执行迁移与启动。
+cluster 下用 SQLite 或没配 Redis 会直接拒绝启动，不降级。standalone 使用文件型 SQLite 时会对数据目录取 `exam.db.lock` 排他锁，防止同机起两个实例。`database.dsn` 留空时库文件落在 **server 可执行文件同目录**的 `exam.db`（不是启动时的工作目录），因此 `./server` 可以在任意目录启动；显式配置的相对路径仍相对当前工作目录。生产上先 `./job check-config config.toml` 静态校验配置（不连库不连 Redis），再按模式执行迁移与启动。
 
 ## 多平台发布
 
