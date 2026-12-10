@@ -4,10 +4,9 @@ use axum::extract::FromRequestParts;
 use axum::extract::State;
 use axum::http::header::HeaderValue;
 use axum::http::request::Parts;
-use axum::http::{Request, StatusCode};
+use axum::http::Request;
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::response::Response;
 
 use crate::error::ApiError;
 use crate::state::{AdminSession, AppState, CandidateSession};
@@ -107,19 +106,4 @@ pub async fn security_headers(request: Request<axum::body::Body>, next: Next) ->
     headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
     headers.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
     response
-}
-
-/// 未被任何路由匹配时返回错误信封。
-pub async fn fallback() -> Response {
-    ApiError::from(potato_core::AppError::NotFound("资源不存在".into())).into_response()
-}
-
-/// 请求体过大时的响应占位。
-#[allow(dead_code)]
-pub async fn payload_too_large() -> Response {
-    (
-        StatusCode::PAYLOAD_TOO_LARGE,
-        Json(potato_types::err(40001, "请求体过大")),
-    )
-        .into_response()
 }

@@ -3,7 +3,7 @@
 //! - `standalone`：单实例部署，可使用 SQLite / PostgreSQL / MySQL；SQLite 时文件锁由 api 启动入口持有。
 //! - `cluster`：多副本部署，必须 PostgreSQL / MySQL 且必须 Redis；SQLite 或未配 Redis 直接拒绝启动。
 
-use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbErr};
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use serde::{Deserialize, Serialize};
 
 /// 运行模式。
@@ -116,11 +116,6 @@ pub fn sqlite_file_path(dsn: &str) -> Option<std::path::PathBuf> {
         return None;
     }
     Some(std::path::PathBuf::from(rest))
-}
-
-/// 把 sea-orm 的 DbErr 转成 AppError（供仓储层统一使用）。
-pub fn db_err(e: DbErr) -> potato_core::AppError {
-    potato_core::AppError::Internal(format!("数据库错误: {e}"))
 }
 
 pub mod repos;

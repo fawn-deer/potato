@@ -25,6 +25,8 @@ fn acquire_file_lock(dsn: &str) -> anyhow::Result<Option<std::fs::File>> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
+        // 锁文件内容无意义，只需保证 inode 稳定，不能截断。
+        .truncate(false)
         .open(parent.join("exam.db.lock"))?;
     match file.try_lock_exclusive() {
         Ok(()) => Ok(Some(file)),

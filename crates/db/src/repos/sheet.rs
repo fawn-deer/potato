@@ -227,11 +227,15 @@ pub async fn switch_count(db: &DatabaseConnection, sheet_id: i32) -> AppResult<i
 
 /// 条件交卷：仅 status=in_progress 时写入；影响 0 行表示已交卷（幂等）。
 /// 返回 true 表示本次真正交卷，false 表示此前已交卷。
+///
+/// 「置为 submitted」与「写 submit 事件」在同一事务内完成，避免状态已变而事件缺失；
+/// 入队判分由调用方在事务提交后执行（失败不影响答卷状态）。
 pub async fn submit(
     db: &DatabaseConnection,
     sheet_id: i32,
     submit_type: &str,
 ) -> AppResult<bool> {
+    let txn = db.begin().await.map_err(map_err)?;
     let result = answer_sheet::Entity::update_many()
         .filter(answer_sheet::Column::Id.eq(sheet_id))
         .filter(answer_sheet::Column::Status.eq(SHEET_IN_PROGRESS))
@@ -241,10 +245,23 @@ pub async fn submit(
             submit_type: Set(Some(SubmitType::parse(submit_type))),
             ..Default::default()
         })
-        .exec(db)
+        .exec(&txn)
         .await
         .map_err(map_err)?;
-    Ok(result.rows_affected > 0)
+    if result.rows_affected == 0 {
+        txn.rollback().await.map_err(map_err)?;
+        return Ok(false);
+    }
+    let event = exam_event::ActiveModel {
+        sheet_id: Set(sheet_id),
+        event_type: Set(EventType::Submit),
+        occurred_at: Set(now_rfc3339()),
+        detail: Set(None),
+        ..Default::default()
+    };
+    event.insert(&txn).await.map_err(map_err)?;
+    txn.commit().await.map_err(map_err)?;
+    Ok(true)
 }
 
 /// 列出作答中的答卷。
@@ -1137,7 +1154,7 @@ pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<
             r.correct as f64 / r.answered as f64
         };
     }
-    rows.sort_by(|a, b| b.answered.cmp(&a.answered));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.answered));
     rows.truncate(12);
     Ok(rows)
 }
@@ -1986,5 +2003,38 @@ mod tests {
         assert!(find_submitted_by_id(&db, in_progress.id).await.unwrap().is_none());
         assert!(find_submitted_by_id(&db, pending.id).await.unwrap().is_none());
         assert!(find_submitted_by_id(&db, 99999).await.unwrap().is_none());
+    }
+
+    /// 统计某答卷某类型事件条数。
+    async fn event_count(db: &DatabaseConnection, sheet_id: i32, event_type: &str) -> u64 {
+        exam_event::Entity::find()
+            .filter(exam_event::Column::SheetId.eq(sheet_id))
+            .filter(exam_event::Column::EventType.eq(event_type))
+            .count(db)
+            .await
+            .expect("统计事件")
+    }
+
+    #[tokio::test]
+    async fn submit_writes_single_event_and_is_idempotent() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = sheet_with_status(&db, e.id, c.id, SHEET_IN_PROGRESS, &[]).await;
+
+        assert!(submit(&db, sheet.id, "manual").await.expect("首次交卷"), "作答中答卷应交卷成功");
+
+        let got = reload_sheet(&db, sheet.id).await;
+        assert_eq!(got.status, SHEET_SUBMITTED, "交卷后状态为 submitted");
+        assert_eq!(event_count(&db, sheet.id, "submit").await, 1, "首次交卷写 1 条 submit 事件");
+
+        assert!(
+            !submit(&db, sheet.id, "manual").await.expect("重复交卷幂等"),
+            "已交卷答卷重复提交不改变状态"
+        );
+        assert_eq!(
+            event_count(&db, sheet.id, "submit").await,
+            1,
+            "重复提交不重复写 submit 事件"
+        );
     }
 }

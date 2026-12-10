@@ -171,6 +171,8 @@ pub struct PartInput {
 }
 
 /// 保存试卷（替换全部条目）。`force=false` 时若被非草稿考试引用 → 40902。
+// 参数即试卷列本身，拆成结构体会让 api 层多包一层而无可读性收益，故保留扁平签名。
+#[allow(clippy::too_many_arguments)]
 pub async fn save(
     db: &DatabaseConnection,
     id: i32,
@@ -184,6 +186,7 @@ pub async fn save(
     let model = find_by_id(db, id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("试卷 {id} 不存在")))?;
+    // 事务外先快速失败，事务内再复核一次，避免检查与写入之间的竞态。
     if !force && super::exam::is_paper_referenced(db, id).await? {
         return Err(AppError::Referenced);
     }
@@ -194,6 +197,9 @@ pub async fn save(
         return Err(AppError::BadRequest("总分必须大于 0".into()));
     }
     let txn = db.begin().await.map_err(map_err)?;
+    if !force && super::exam::is_paper_referenced(&txn, id).await? {
+        return Err(AppError::Referenced);
+    }
     let mut active: paper::ActiveModel = model.into();
     active.name = Set(name.trim().to_owned());
     active.total_score_x100 = Set(total_score_x100);
@@ -206,7 +212,10 @@ pub async fn save(
         .await
         .map_err(map_err)?;
     for part in parts {
-        let adhoc_snapshot = part.adhoc_snapshot.map(|snapshot| ensure_adhoc_public_id(&snapshot));
+        let adhoc_snapshot = match part.adhoc_snapshot {
+            Some(snapshot) => Some(ensure_adhoc_public_id(&snapshot)?),
+            None => None,
+        };
         let active = paper_part::ActiveModel {
             paper_id: Set(id),
             kind: Set(to_entity_part_kind(part.kind)),
@@ -371,9 +380,12 @@ pub async fn freeze(db: &DatabaseConnection, paper_id: i32) -> AppResult<FrozenP
 }
 
 /// 自建题快照缺少对外标识时补入一个 ULID，保证建卷后标识稳定。
-fn ensure_adhoc_public_id(snapshot: &str) -> String {
+///
+/// 快照必须是 JSON 对象；数组 / 标量 / null 等虽然能被 `serde_json` 解析，
+/// 但不是合法快照，直接按参数错误拒绝（否则后续取对象会 panic）。
+fn ensure_adhoc_public_id(snapshot: &str) -> AppResult<String> {
     let Ok(mut value) = serde_json::from_str::<serde_json::Value>(snapshot) else {
-        return snapshot.to_owned();
+        return Ok(snapshot.to_owned());
     };
     let empty = value
         .get("public_id")
@@ -381,11 +393,13 @@ fn ensure_adhoc_public_id(snapshot: &str) -> String {
         .map(|s| s.is_empty())
         .unwrap_or(true);
     if empty {
-        let object = value.as_object_mut().unwrap();
+        let Some(object) = value.as_object_mut() else {
+            return Err(AppError::BadRequest("自建题快照必须是 JSON 对象".into()));
+        };
         object.insert("public_id".to_owned(), serde_json::Value::String(super::new_ulid()));
-        return value.to_string();
+        return Ok(value.to_string());
     }
-    snapshot.to_owned()
+    Ok(snapshot.to_owned())
 }
 
 /// 从题库题目 + 选项生成冻结题快照；题库题目的对外标识来自题目的 public_id 列。
@@ -489,4 +503,124 @@ fn parse_adhoc(snapshot: &str, score: i64) -> AppResult<FrozenQuestion> {
 pub async fn stat(db: &DatabaseConnection, id: i32) -> AppResult<potato_core::sampling::PaperStat> {
     let frozen = freeze(db, id).await?;
     Ok(potato_core::sampling::paper_stat(&frozen))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm_migration::MigratorTrait;
+
+    /// 建库并执行迁移。
+    async fn test_db() -> DatabaseConnection {
+        let conn = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("连接内存库");
+        potato_migration::Migrator::up(&conn, None)
+            .await
+            .expect("执行迁移");
+        conn
+    }
+
+    /// 自建题组卷条目。
+    fn adhoc_part(snapshot: &str) -> PartInput {
+        PartInput {
+            kind: PartKind::Adhoc,
+            question_id: None,
+            adhoc_snapshot: Some(snapshot.to_owned()),
+            score_x100: Some(1000),
+            bank_id: None,
+            question_type: None,
+            difficulty: None,
+            count: None,
+            per_score_x100: None,
+            sort: 1,
+        }
+    }
+
+    #[test]
+    fn ensure_adhoc_public_id_rejects_non_object_snapshots() {
+        for snapshot in ["[1,2]", "null", "3", "\"文本\""] {
+            let err = ensure_adhoc_public_id(snapshot)
+                .expect_err("非对象快照必须返回错误而不是 panic");
+            assert_eq!(
+                err,
+                AppError::BadRequest("自建题快照必须是 JSON 对象".into()),
+                "快照 {snapshot} 应报参数错误"
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_adhoc_public_id_fills_missing_id_for_object() {
+        let out = ensure_adhoc_public_id(r#"{"stem":"自建题题干"}"#).expect("合法对象应通过");
+        let value: serde_json::Value = serde_json::from_str(&out).expect("补全后仍是合法 JSON");
+        let public_id = value
+            .get("public_id")
+            .and_then(|v| v.as_str())
+            .expect("应补出 public_id");
+        assert!(!public_id.is_empty(), "补出的 public_id 不应为空");
+        assert_eq!(value["stem"], "自建题题干", "原有字段应保留");
+    }
+
+    #[test]
+    fn ensure_adhoc_public_id_keeps_existing_id() {
+        let snapshot = r#"{"public_id":"01ABC","stem":"题干"}"#;
+        let out = ensure_adhoc_public_id(snapshot).expect("合法对象应通过");
+        assert_eq!(out, snapshot, "已有序号不应被改写");
+    }
+
+    #[tokio::test]
+    async fn save_rejects_non_object_adhoc_snapshot() {
+        let db = test_db().await;
+        let p = create(&db, "快照校验卷", 10000).await.expect("建试卷");
+
+        for snapshot in ["[1,2]", "null", "3"] {
+            let err = save(
+                &db,
+                p.id,
+                "快照校验卷",
+                10000,
+                false,
+                false,
+                vec![adhoc_part(snapshot)],
+                false,
+            )
+            .await
+            .expect_err("非对象自建题快照必须拒绝");
+            assert!(
+                matches!(err, AppError::BadRequest(_)),
+                "快照 {snapshot} 应返回参数错误，实际 {err:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn save_fills_public_id_for_object_adhoc_snapshot() {
+        let db = test_db().await;
+        let p = create(&db, "快照补全卷", 10000).await.expect("建试卷");
+
+        let saved = save(
+            &db,
+            p.id,
+            "快照补全卷",
+            10000,
+            false,
+            false,
+            vec![adhoc_part(r#"{"stem":"自建题","type":"radio"}"#)],
+            false,
+        )
+        .await
+        .expect("合法自建题快照应保存成功");
+
+        let snapshot = saved.parts[0]
+            .adhoc_snapshot
+            .as_deref()
+            .expect("应写入快照");
+        let value: serde_json::Value = serde_json::from_str(snapshot).expect("快照是合法 JSON");
+        let public_id = value
+            .get("public_id")
+            .and_then(|v| v.as_str())
+            .expect("保存后应补出 public_id");
+        assert!(!public_id.is_empty(), "补出的 public_id 不应为空");
+    }
 }

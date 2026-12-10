@@ -287,9 +287,10 @@ pub async fn submit(
     if sheet.candidate_id != session.candidate_id || sheet.exam_id != session.exam_id {
         return Err(AppError::NotFound("答卷不存在".into()).into());
     }
+    // 交卷与 submit 事件在仓储层同一事务内完成；入队判分放在提交之后，
+    // 入队失败只影响及时判分，不影响答卷状态。
     let changed = repos::sheet::submit(&state.db, sheet.id, "manual").await?;
     if changed {
-        repos::sheet::record_event(&state.db, sheet.id, "submit", None).await?;
         state.enqueue_score(sheet.id).await?;
     }
     into_json(SubmitDto { submitted: true })

@@ -60,7 +60,10 @@ pub async fn find_by_public_id(
 }
 
 /// 试卷是否被任何考试引用（发布锁定用）。
-pub async fn is_paper_referenced(db: &DatabaseConnection, paper_id: i32) -> AppResult<bool> {
+pub async fn is_paper_referenced<C>(db: &C, paper_id: i32) -> AppResult<bool>
+where
+    C: sea_orm::ConnectionTrait,
+{
     let n = exam::Entity::find()
         .filter(exam::Column::PaperId.eq(paper_id))
         .count(db)

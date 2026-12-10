@@ -40,12 +40,6 @@ pub fn is_valid_ulid(s: &str) -> bool {
     ulid::Ulid::from_string(s).is_ok()
 }
 
-/// 校验并解析整数 ID（管理端路径参数）。
-pub fn parse_id(s: &str) -> potato_core::AppResult<i32> {
-    s.parse::<i32>()
-        .map_err(|_| potato_core::AppError::BadRequest(format!("非法 ID: {s}")))
-}
-
 /// 将 `page`/`page_size` 规整化并计算 OFFSET。
 /// `allowed_sizes` 为空表示不限制。越界页码由调用方钳制。
 pub fn pagination(

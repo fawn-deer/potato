@@ -2,12 +2,12 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use potato_db::{DbConn, RunMode};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
-static CWD_LOCK: Mutex<()> = Mutex::new(());
+/// cwd 是进程级全局状态，切目录的测试必须互斥；用 async 锁以便跨 await 持有。
+static CWD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 进程内唯一临时目录，析构时清理。
 struct TempDir {
@@ -105,7 +105,7 @@ async fn create_if_missing_false_opens_existing_database() {
 
 #[tokio::test]
 async fn relative_dsn_creates_parent_dir() {
-    let _guard = CWD_LOCK.lock().unwrap();
+    let _guard = CWD_LOCK.lock().await;
     let dir = TempDir::new("relative");
     let _cwd = CwdGuard::switch_to(dir.path());
 

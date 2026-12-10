@@ -31,11 +31,6 @@ pub async fn get(db: &DatabaseConnection, key: &str) -> AppResult<Option<String>
     Ok(model.map(|m| m.value))
 }
 
-/// 读取配置，不存在时返回默认值。
-pub async fn get_or(db: &DatabaseConnection, key: &str, default: &str) -> AppResult<String> {
-    Ok(get(db, key).await?.unwrap_or_else(|| default.to_owned()))
-}
-
 /// 读取字符串配置；缺失时返回默认值。
 async fn get_str(db: &DatabaseConnection, key: &str, default: &str) -> AppResult<String> {
     Ok(get(db, key).await?.unwrap_or_else(|| default.to_owned()))
@@ -90,7 +85,12 @@ pub async fn get_switch_warn_threshold(db: &DatabaseConnection) -> AppResult<i64
 }
 
 /// 写入 / 覆盖配置。
-pub async fn set(db: &DatabaseConnection, key: &str, value: &str) -> AppResult<()> {
+///
+/// 连接参数放宽为 `ConnectionTrait`，便于与其他写入放在同一事务里原子提交。
+pub async fn set<C>(db: &C, key: &str, value: &str) -> AppResult<()>
+where
+    C: sea_orm::ConnectionTrait,
+{
     // 先删再插，避免不同数据库的 upsert 方言差异。
     let _ = app_setting::Entity::delete_by_id(key.to_owned())
         .exec(db)

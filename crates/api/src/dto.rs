@@ -124,12 +124,13 @@ impl SubmitTypeDto {
 }
 
 /// 管理员启用状态，JSON 中以 0 / 1 表示。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "i32", into = "i32")]
 pub enum AdminStatusDto {
     /// 停用。
     Disabled,
     /// 启用。
+    #[default]
     Enabled,
 }
 
@@ -159,29 +160,18 @@ impl From<AdminStatusDto> for i32 {
     }
 }
 
-impl Default for AdminStatusDto {
-    fn default() -> Self {
-        AdminStatusDto::Enabled
-    }
-}
-
 /// 多选判分策略，空字符串表示跟随全局配置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MultiStrategyDto {
     /// 跟随全局配置。
+    #[default]
     #[serde(rename = "", alias = "inherit")]
     Inherit,
     /// 少选和错选均不得分。
     NoPartial,
     /// 少选且无错选得一半分值。
     Partial,
-}
-
-impl Default for MultiStrategyDto {
-    fn default() -> Self {
-        MultiStrategyDto::Inherit
-    }
 }
 
 impl From<MultiStrategyDto> for potato_entity::enums::MultiScoreStrategy {

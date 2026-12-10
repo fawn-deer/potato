@@ -1,15 +1,12 @@
 //! 会话、锁与缓存的存储抽象以及进程内实现。
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use potato_core::error::AppResult;
 use tokio::sync::RwLock;
 
-/// 管理端会话的有效期，8 小时。
-pub const ADMIN_SESSION_TTL: Duration = Duration::from_secs(8 * 60 * 60);
 /// 判分去重键（[`score_pending_key`]）的有效期，10 分钟。
 ///
 /// 写入该键后应在判分完成时清理；入队失败时应回滚，否则答卷会被跳过。
@@ -73,9 +70,6 @@ pub trait Store: Send + Sync {
     /// 删除所有以 `prefix` 开头的键。
     async fn del_by_prefix(&self, prefix: &str) -> AppResult<()>;
 }
-
-/// 可跨任务共享的存储句柄。
-pub type DynStore = Arc<dyn Store>;
 
 type Entry = (Vec<u8>, Instant, Duration);
 
@@ -198,6 +192,7 @@ impl Store for MemoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use tokio::time::sleep;
 
     const P: &str = "infra-ut:";

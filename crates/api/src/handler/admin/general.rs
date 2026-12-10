@@ -7,8 +7,7 @@ use potato_db::repos;
 use potato_entity::admin_user;
 use potato_entity::audit_log;
 use potato_entity::enums::{AuditAction, Difficulty, QuestionType, RecordStatus};
-use potato_entity::question_bank;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, TransactionTrait};
 use serde::Deserialize;
 
 use crate::dto::{
@@ -83,7 +82,7 @@ pub async fn init(
     };
     let ttl = std::time::Duration::from_secs(state.config.security.session_admin_ttl_hours * 3600);
     state.put_admin_session(&sid, &session, ttl).await?;
-    let _ = repos::admin::insert_audit(
+    if let Err(e) = repos::admin::insert_audit(
         &state.db,
         username,
         AuditAction::Other,
@@ -91,7 +90,10 @@ pub async fn init(
         Some("系统初始化创建首个管理员"),
         None,
     )
-    .await;
+    .await
+    {
+        tracing::warn!(error = %e, "审计日志写入失败");
+    }
     into_json(SessionDto {
         sid,
         username: admin.username,
@@ -105,7 +107,7 @@ pub async fn login(
 ) -> ApiResult<SessionDto> {
     let admin = repos::admin::get_admin_by_username(&state.db, &body.username)
         .await?
-        .ok_or_else(|| AppError::Unauthorized)?;
+        .ok_or(AppError::Unauthorized)?;
     if admin.status != potato_entity::enums::RecordStatus::Enabled {
         return Err(AppError::Forbidden.into());
     }
@@ -567,7 +569,7 @@ pub async fn reset_admin_password(
     let temp_password = gen_temp_password();
     let hash = hash_password(&temp_password)?;
     repos::admin::update_admin(&state.db, id, None, Some(&hash)).await?;
-    let _ = repos::admin::insert_audit(
+    if let Err(e) = repos::admin::insert_audit(
         &state.db,
         &admin.0.username,
         AuditAction::Other,
@@ -575,7 +577,10 @@ pub async fn reset_admin_password(
         Some("重置管理员口令"),
         None,
     )
-    .await;
+    .await
+    {
+        tracing::warn!(error = %e, "审计日志写入失败");
+    }
     into_json(serde_json::json!({ "temp_password": temp_password }))
 }
 
@@ -611,26 +616,30 @@ pub async fn get_settings(
 }
 
 /// 写入系统设置。
+///
+/// 多个配置项在同一事务内写入，避免中途失败留下半更新配置。
 pub async fn put_settings(
     State(state): State<AppState>,
     _admin: Admin,
     Json(body): Json<SettingsRequest>,
 ) -> ApiResult<SettingsDto> {
+    let txn = state.db.begin().await.map_err(db_error)?;
     if let Some(v) = body.system_name {
-        repos::setting::set(&state.db, "system_name", &v).await?;
+        repos::setting::set(&txn, "system_name", &v).await?;
     }
     if let Some(v) = body.default_pass_score_x100 {
-        repos::setting::set(&state.db, "default_pass_score_x100", &v.to_string()).await?;
+        repos::setting::set(&txn, "default_pass_score_x100", &v.to_string()).await?;
     }
     if let Some(v) = body.multi_score_strategy {
-        repos::setting::set(&state.db, "multi_score_strategy", v.as_str()).await?;
+        repos::setting::set(&txn, "multi_score_strategy", v.as_str()).await?;
     }
     if let Some(v) = body.allow_query {
-        repos::setting::set(&state.db, "allow_query", if v { "true" } else { "false" }).await?;
+        repos::setting::set(&txn, "allow_query", if v { "true" } else { "false" }).await?;
     }
     if let Some(v) = body.switch_warn_threshold {
-        repos::setting::set(&state.db, "switch_warn_threshold", &v.to_string()).await?;
+        repos::setting::set(&txn, "switch_warn_threshold", &v.to_string()).await?;
     }
+    txn.commit().await.map_err(db_error)?;
     get_settings(State(state), _admin).await
 }
 
@@ -673,7 +682,3 @@ pub async fn audit_logs(
             .collect(),
     )
 }
-
-/// 题库列表中的单行占位；保留以备扩展。
-#[allow(dead_code)]
-fn _touch(_b: Option<question_bank::Model>) {}

@@ -120,7 +120,7 @@ pub fn parse_questions(bytes: &[u8], bank_id: i32) -> Result<Vec<QuestionRow>, A
             continue;
         }
         let answers: Vec<String> = cell(6)
-            .split(|c| c == ',' || c == '，' || c == '、' || c == '/')
+            .split([',', '，', '、', '/'])
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)

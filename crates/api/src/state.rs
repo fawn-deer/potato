@@ -1,6 +1,5 @@
 //! 应用共享状态与后台任务上下文。
 
-use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -492,29 +491,12 @@ pub fn validate_config(cfg: &AppConfig) -> Vec<String> {
     errors
 }
 
-/// 路径参数校验：禁止考生端出现自增 ID。
-pub fn reject_internal_id(s: &str) -> AppResult<()> {
-    if s.parse::<i64>().is_ok() {
-        return Err(AppError::NotFound("资源不存在".into()));
-    }
-    Ok(())
-}
-
 /// 校验 ULID 格式。
 pub fn require_ulid(s: &str) -> AppResult<()> {
     if !repos::is_valid_ulid(s) {
         return Err(AppError::NotFound("资源不存在".into()));
     }
     Ok(())
-}
-
-/// 去重辅助（供导入和复制使用）。
-pub fn dedup<T: Eq + std::hash::Hash + Clone>(items: Vec<T>) -> Vec<T> {
-    let mut seen = HashSet::new();
-    items
-        .into_iter()
-        .filter(|x| seen.insert(x.clone()))
-        .collect()
 }
 
 #[cfg(test)]

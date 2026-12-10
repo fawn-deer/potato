@@ -59,11 +59,6 @@ impl ScoreReceiver {
     pub async fn recv(&mut self) -> Option<i64> {
         self.rx.recv().await
     }
-
-    /// 取得底层接收端。
-    pub fn into_inner(self) -> mpsc::Receiver<i64> {
-        self.rx
-    }
 }
 
 impl ScoreQueue {

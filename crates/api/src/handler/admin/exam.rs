@@ -321,7 +321,7 @@ pub async fn close_exam(
     into_json(IdDto { id: exam.id })
 }
 
-/// 写审计日志（非阻塞失败忽略）。
+/// 写审计日志（非阻塞，失败只告警不影响业务请求）。
 fn write_audit(
     state: &AppState,
     admin: &AdminSession,
@@ -332,7 +332,7 @@ fn write_audit(
     let operator = admin.username.clone();
     let target = target.to_owned();
     tokio::spawn(async move {
-        let _ = repos::admin::insert_audit(
+        if let Err(e) = repos::admin::insert_audit(
             &db,
             &operator,
             action,
@@ -340,7 +340,10 @@ fn write_audit(
             None,
             None,
         )
-        .await;
+        .await
+        {
+            tracing::warn!(error = %e, "审计日志写入失败");
+        }
     });
 }
 
@@ -368,7 +371,7 @@ pub async fn exam_qrcode(
             image::ExtendedColorType::L8,
         )
         .map_err(|e| AppError::Internal(format!("PNG 编码失败: {e}")))?;
-    Ok(([(("content-type", "image/png"))], png))
+    Ok(([("content-type", "image/png")], png))
 }
 
 /// 考试预览。
