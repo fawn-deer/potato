@@ -273,6 +273,9 @@ td b{color:var(--ink);font-weight:600}
 .toast{position:fixed;left:50%;bottom:32px;transform:translateX(-50%) translateY(12px);background:#101724;color:#fff;padding:11px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:99;max-width:80vw}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .exam-side{display:none}
+.nav-row{display:flex;gap:10px}
+.nav-btn{flex:0 0 auto;min-width:52px;font-size:16px;line-height:1.2}
+.nav-btn .lbl{display:none}
 .side-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow)}
 .side-clock{font-size:34px;font-weight:800;color:var(--brand);font-variant-numeric:tabular-nums;line-height:1.1;letter-spacing:-.5px}
 .side-clock.low{color:var(--bad)}
@@ -313,7 +316,9 @@ td b{color:var(--ink);font-weight:600}
   .exam-side .sheet-grid{grid-template-columns:repeat(5,1fr)}
   .exam-wrap.answering .h5-head .timer-row{display:none}
   .ph-foot .foot-sheet{display:none}
-  .exam-wrap.answering .ph-foot .nav-row{justify-content:center;gap:16px}
+  .exam-wrap.answering .ph-foot .nav-row{gap:16px}
+  .exam-wrap.answering .ph-foot .nav-btn{flex:1;min-width:0;font-size:14.5px;padding:11px 16px}
+  .exam-wrap.answering .ph-foot .nav-btn .lbl{display:inline}
 }
 
 /* ---------- antd 组件最小适配 ---------- */

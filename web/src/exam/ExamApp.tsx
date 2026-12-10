@@ -185,6 +185,24 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     }).finally(() => { submittingRef.current = false; });
   }
 
+  // ← / → 切题；焦点在输入控件时不拦截，避免干扰作答。
+  useEffect(() => {
+    if (step !== 'answering') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      const next = e.key === 'ArrowLeft' ? idx - 1 : idx + 1;
+      if (next < 0 || next >= questions.length) return;
+      e.preventDefault();
+      setIdx(next);
+      saveProgress({ idx: next });
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [step, idx, questions.length]);
+
   const answeredCount = questions.filter(q => isAnswered(q, answers[q.item_public_id])).length;
   const cur = questions[idx];
 
@@ -269,14 +287,16 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           {step === 'result' && result && <ResultView result={result} passLine={entry?.pass_score || 60} />}
         </div>
         {step === 'answering' && <div className="ph-foot" id="phFoot" style={{ flexDirection: 'column', gap: 8 }}>
-          <div className="nav-row" style={{ display: 'flex', gap: 10 }}>
-            <button className="btn sec" aria-label="上一题" disabled={idx === 0}
-              style={{ flex: '0 0 auto', minWidth: 52, fontSize: 16 }}
-              onClick={() => { setIdx(idx - 1); saveProgress({ idx: idx - 1 }); }}>←</button>
+          <div className="nav-row">
+            <button className="btn sec nav-btn" aria-label="上一题" disabled={idx === 0}
+              onClick={() => { setIdx(idx - 1); saveProgress({ idx: idx - 1 }); }}>
+              <span className="ar">←</span><span className="lbl">上一题</span>
+            </button>
             <button className="btn sec foot-sheet" style={{ flex: 1 }} onClick={() => setStep('sheet')}>答题卡</button>
-            <button className="btn sec" aria-label="下一题" disabled={idx === questions.length - 1}
-              style={{ flex: '0 0 auto', minWidth: 52, fontSize: 16 }}
-              onClick={() => { setIdx(idx + 1); saveProgress({ idx: idx + 1 }); }}>→</button>
+            <button className="btn sec nav-btn" aria-label="下一题" disabled={idx === questions.length - 1}
+              onClick={() => { setIdx(idx + 1); saveProgress({ idx: idx + 1 }); }}>
+              <span className="lbl">下一题</span><span className="ar">→</span>
+            </button>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <button className="btn sec" style={{ flex: 1 }} onClick={() => { saveProgress(); toast('进度已保存'); }}>保存</button>
@@ -291,7 +311,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
         </div>
         <div className="side-card">
           <div className="side-title">答题卡</div>
-          <div className="side-legend">右上角小旗为标记题</div>
+          <div className="side-legend">右上角小旗为标记题 · ← → 键切题</div>
           <div className="sheet-grid">
             {questions.map((q, i) => {
               const cls = (isAnswered(q, answers[q.item_public_id]) ? 'done ' : '') + (marked[q.item_public_id] ? 'mark ' : '') + (i === idx ? 'cur' : '');
