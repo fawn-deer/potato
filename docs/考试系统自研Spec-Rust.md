@@ -110,6 +110,10 @@ exam/
 3. `mode=cluster` 且未配置 Redis 地址 → 失败
 4. `standalone` 使用文件型 SQLite 时，对数据目录下 `exam.db.lock` 取排他锁，拿不到即退出；PostgreSQL / MySQL 不取文件锁
 
+Redis 库号可通过 URL 路径（`redis://host:6379/3`）或 `redis.database` 指定；两者同时存在时以 `redis.database` 为准。配置了 `redis.url` 即使用 Redis Store，连接失败启动即退出。
+
+Redis 拓扑由 URL scheme 决定：`redis://` 为单机或主从直连（连主节点），`redis-sentinel://` 为主从高可用（Sentinel，需 `sentinelServiceName`），`redis-cluster://` 为分片（Redis Cluster，仅支持 database 0）。
+
 `cluster` 下迁移由独立 Job / InitContainer 执行；`standalone` 启动时自动迁移。
 - 文件型 SQLite：连接串指向的文件不存在时，按 `database.create_if_missing`（默认 `true`）自动创建文件及父目录；设为 `false` 时连接失败并退出，避免 DSN 拼写错误被静默建空库。内存库与 PG/MySQL 不受此开关影响。
 
@@ -910,7 +914,12 @@ dsn = "sqlite://exam.db"
 create_if_missing = true     # 文件型 SQLite 库不存在时自动创建（含父目录）；false 则报错退出
 
 [redis]
-url = ""                     # cluster 必填
+# 按 URL scheme 选择拓扑：
+#   redis://host:6379/3                                            单机 / 主从直连（连主节点）
+#   redis-sentinel://host:26379/0?sentinelServiceName=mymaster&node=host2:26379   主从高可用（Sentinel）
+#   redis-cluster://host:7000?node=host2:7001&node=host3:7002      分片（Redis Cluster）
+url = ""                     # cluster 必填；standalone 配置后使用 Redis Store
+# database = 3               # 可选，0-15；显式设置时优先于 URL 路径；Cluster 仅支持 0
 
 [security]
 session_admin_ttl_hours = 8

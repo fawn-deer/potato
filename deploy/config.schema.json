@@ -73,14 +73,26 @@
       "description": "Redis 配置。",
       "type": "object",
       "properties": {
+        "database": {
+          "description": "Redis 数据库编号（0-15）。显式设置时优先于 URL 路径中的库号；留空则使用 URL 路径（未指定为 0）。\nRedis Cluster 不支持 SELECT，库号只能为 0。",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "default": null,
+          "maximum": 15,
+          "minimum": 0
+        },
         "url": {
-          "description": "Redis 地址，cluster 模式必填；standalone 可留空以使用内存 Store。",
+          "description": "Redis 地址，cluster 模式必填；standalone 可留空以使用内存 Store。\n三种形式：单机 / 主从直连 `redis://host:6379/3`；\n主从高可用 `redis-sentinel://host:26379/0?sentinelServiceName=mymaster&node=host2:26379`；\n分片 `redis-cluster://host:7000?node=host2:7001&node=host3:7002`。",
           "type": "string",
           "default": ""
         }
       },
       "additionalProperties": false,
       "default": {
+        "database": null,
         "url": ""
       }
     },

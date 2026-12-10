@@ -8,7 +8,7 @@ potato-types.workspace = true
 potato-core.workspace = true
 potato-entity.workspace = true
 potato-db.workspace = true
-potato-store.workspace = true
+potato-store = { workspace = true, features = ["redis"] }
 potato-jobs.workspace = true
 potato-queue.workspace = true
 sea-orm.workspace = true

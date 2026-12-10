@@ -8,8 +8,10 @@ potato-core.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
 chrono.workspace = true
-fred = { workspace = true, optional = true }
+anyhow = { workspace = true, optional = true }
+futures-util = { version = "0.3", optional = true }
+fred = { workspace = true, optional = true, features = ["i-scripts"] }
 
 [features]
 default = []
-redis = ["fred"]
+redis = ["fred", "futures-util", "anyhow"]

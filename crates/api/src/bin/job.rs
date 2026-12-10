@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use potato_api::{config::AppConfig, init_logging};
 use potato_db::{DbConn, RunMode};
-use potato_store::MemoryStore;
+use potato_store::{MemoryStore, RedisStore, Store};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -41,7 +41,11 @@ async fn main() -> anyhow::Result<()> {
                 config.database.create_if_missing,
             )
             .await?;
-            let store = Arc::new(MemoryStore::new());
+            let store: Arc<dyn Store> = if redis {
+                Arc::new(RedisStore::connect(&config.redis.url, config.redis.database).await?)
+            } else {
+                Arc::new(MemoryStore::new())
+            };
             match command.as_str() {
                 "settle-expired" => {
                     let sheets = potato_db::repos::sheet::list_in_progress(&db.conn).await?;

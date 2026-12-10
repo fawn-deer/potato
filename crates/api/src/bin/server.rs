@@ -9,7 +9,7 @@ use potato_api::{config::AppConfig, init_logging, state::JobContextImpl, AppStat
 use potato_db::{sqlite_file_path, DbConn, RunMode};
 use potato_jobs::JobScheduler;
 use potato_queue::ScoreQueue;
-use potato_store::MemoryStore;
+use potato_store::{MemoryStore, RedisStore, Store};
 
 /// standalone 模式对数据目录取排他锁。
 fn acquire_file_lock(dsn: &str) -> anyhow::Result<Option<std::fs::File>> {
@@ -53,7 +53,14 @@ async fn main() -> anyhow::Result<()> {
         db.migrate().await?;
     }
 
-    let store: Arc<dyn potato_store::Store> = Arc::new(MemoryStore::new());
+    let store: Arc<dyn Store> = if redis_configured {
+        let store = Arc::new(RedisStore::connect(&config.redis.url, config.redis.database).await?);
+        tracing::info!("会话与缓存使用 Redis 存储");
+        store
+    } else {
+        tracing::info!("会话与缓存使用内存存储");
+        Arc::new(MemoryStore::new())
+    };
     let queue = ScoreQueue::new(1024);
     let app_state = AppState::new(db.conn.clone(), store, queue, config);
 

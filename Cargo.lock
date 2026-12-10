@@ -2787,9 +2787,11 @@ dependencies = [
 name = "potato-store"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "chrono",
  "fred",
+ "futures-util",
  "potato-core",
  "tokio",
 ]

@@ -330,45 +330,312 @@ mod tests {
 }
 
 #[cfg(feature = "redis")]
-mod redis_stub {
-    use async_trait::async_trait;
-    use potato_core::error::{AppError, AppResult};
+mod redis_impl {
     use std::time::Duration;
 
-    /// 未连接Redis的占位存储。接口可供上层编译与集成。
-    pub struct RedisStore;
+    use async_trait::async_trait;
+    use fred::prelude::{
+        Builder, ClientLike, Config, Expiration, KeysInterface, LuaInterface, SetOptions, Value,
+    };
+    use fred::types::scan::Scanner;
+    use futures_util::StreamExt;
+    use potato_core::error::{AppError, AppResult};
 
-    impl Default for RedisStore {
-        fn default() -> Self {
-            Self
+    /// 比较后重置有效期的 Lua 脚本，值按字节比较。
+    const RENEW_SCRIPT: &str = r"
+local current = redis.call('GET', KEYS[1])
+if not current then return 0 end
+if current ~= ARGV[1] then return 0 end
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 1
+";
+
+    /// 比较后删除的 Lua 脚本，键缺失或值不等时返回 0。
+    const DEL_IF_EQUAL_SCRIPT: &str = r"
+local current = redis.call('GET', KEYS[1])
+if not current then return 0 end
+if current ~= ARGV[1] then return 0 end
+redis.call('DEL', KEYS[1])
+return 1
+";
+
+    fn map_err(err: fred::error::Error) -> AppError {
+        AppError::Internal(format!("redis: {err}"))
+    }
+
+    /// 取值转成 redis 参数值，按原始字节传递。
+    fn bytes_value(val: &[u8]) -> Value {
+        Value::from(val.to_vec().into_boxed_slice())
+    }
+
+    /// 有效期转成毫秒，最小 1 毫秒。
+    fn ttl_ms(ttl: Duration) -> i64 {
+        let ms = ttl.as_millis().min(i64::MAX as u128) as i64;
+        ms.max(1)
+    }
+
+    /// 取出一页扫描结果中的键名。
+    fn page_keys(page: &fred::types::scan::ScanResult) -> Vec<String> {
+        page.results()
+            .iter()
+            .flatten()
+            .map(|key| key.as_str_lossy().into_owned())
+            .collect()
+    }
+
+    /// URL 的 scheme 是否为分片（以 `-cluster` 结尾）。
+    fn is_cluster_url(url: &str) -> bool {
+        match url.split_once("://") {
+            Some((scheme, _)) => scheme.ends_with("-cluster"),
+            None => false,
+        }
+    }
+
+    /// 从 URL 路径中读取库号，路径为空时返回 `None`。
+    fn url_path_database(url: &str) -> Option<&str> {
+        let rest = url.split_once("://")?.1;
+        let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+        let path = rest.split_once('/').map(|(_, path)| path).unwrap_or("");
+        let path = path.trim_matches('/');
+        (!path.is_empty()).then_some(path)
+    }
+
+    /// 由 URL 与可选库号构造 fred 客户端配置。
+    ///
+    /// URL 的 scheme 决定拓扑：`redis://` 为单机或主从直连，
+    /// `redis-sentinel://` 为 Sentinel 主从高可用，`redis-cluster://` 为分片。
+    /// 显式 `database` 优先于 URL 路径中的库号；分片模式不支持 SELECT，只接受库号 0。
+    pub fn build_config(url: &str, database: Option<u8>) -> anyhow::Result<Config> {
+        let mut config = Config::from_url(url)?;
+        if is_cluster_url(url) {
+            if let Some(db) = database {
+                if db != 0 {
+                    anyhow::bail!("Redis Cluster 仅支持 database 0（当前配置为 {db}）");
+                }
+            } else if let Some(db) = url_path_database(url).filter(|db| *db != "0") {
+                anyhow::bail!("Redis Cluster 仅支持 database 0（当前 URL 为 {db}）");
+            }
+            return Ok(config);
+        }
+        if let Some(db) = database {
+            config.database = Some(db);
+        }
+        Ok(config)
+    }
+
+    /// 基于 fred 客户端的 Redis 存储。
+    pub struct RedisStore {
+        client: fred::clients::Client,
+    }
+
+    impl RedisStore {
+        /// 连接 Redis。连接失败时返回错误，由调用方决定是否退出。
+        pub async fn connect(url: &str, database: Option<u8>) -> anyhow::Result<Self> {
+            let config = build_config(url, database)?;
+            let client = Builder::from_config(config).build()?;
+            client.init().await?;
+            Ok(Self { client })
         }
     }
 
     #[async_trait]
     impl super::Store for RedisStore {
-        async fn get(&self, _key: &str) -> AppResult<Option<Vec<u8>>> {
-            Err(AppError::Internal("not configured".into()))
+        async fn get(&self, key: &str) -> AppResult<Option<Vec<u8>>> {
+            let value: Value = self.client.get(key).await.map_err(map_err)?;
+            Ok(value.into_owned_bytes())
         }
-        async fn set(&self, _key: &str, _val: &[u8], _ttl: Duration) -> AppResult<()> {
-            Err(AppError::Internal("not configured".into()))
+
+        async fn set(&self, key: &str, val: &[u8], ttl: Duration) -> AppResult<()> {
+            let _: Value = self
+                .client
+                .set(
+                    key,
+                    bytes_value(val),
+                    Some(Expiration::PX(ttl_ms(ttl))),
+                    None,
+                    false,
+                )
+                .await
+                .map_err(map_err)?;
+            Ok(())
         }
-        async fn del(&self, _key: &str) -> AppResult<()> {
-            Err(AppError::Internal("not configured".into()))
+
+        async fn del(&self, key: &str) -> AppResult<()> {
+            let _: i64 = self.client.del(key).await.map_err(map_err)?;
+            Ok(())
         }
-        async fn set_nx(&self, _key: &str, _val: &[u8], _ttl: Duration) -> AppResult<bool> {
-            Err(AppError::Internal("not configured".into()))
+
+        async fn set_nx(&self, key: &str, val: &[u8], ttl: Duration) -> AppResult<bool> {
+            let result: Value = self
+                .client
+                .set(
+                    key,
+                    bytes_value(val),
+                    Some(Expiration::PX(ttl_ms(ttl))),
+                    Some(SetOptions::NX),
+                    false,
+                )
+                .await
+                .map_err(map_err)?;
+            Ok(!result.is_null())
         }
-        async fn renew_if_equal(&self, _key: &str, _val: &[u8], _ttl: Duration) -> AppResult<bool> {
-            Err(AppError::Internal("not configured".into()))
+
+        async fn renew_if_equal(&self, key: &str, val: &[u8], ttl: Duration) -> AppResult<bool> {
+            let renewed: i64 = self
+                .client
+                .eval(
+                    RENEW_SCRIPT,
+                    key,
+                    Value::Array(vec![bytes_value(val), Value::from(ttl_ms(ttl))]),
+                )
+                .await
+                .map_err(map_err)?;
+            Ok(renewed == 1)
         }
-        async fn del_if_equal(&self, _key: &str, _val: &[u8]) -> AppResult<()> {
-            Err(AppError::Internal("not configured".into()))
+
+        async fn del_if_equal(&self, key: &str, val: &[u8]) -> AppResult<()> {
+            let _: i64 = self
+                .client
+                .eval(DEL_IF_EQUAL_SCRIPT, key, bytes_value(val))
+                .await
+                .map_err(map_err)?;
+            Ok(())
         }
-        async fn del_by_prefix(&self, _prefix: &str) -> AppResult<()> {
-            Err(AppError::Internal("not configured".into()))
+
+        async fn del_by_prefix(&self, prefix: &str) -> AppResult<()> {
+            let pattern = format!("{prefix}*");
+            if self.client.is_clustered() {
+                // 分片模式需要遍历所有节点，且跨节点键不能批量删除。
+                let stream = self.client.scan_cluster(pattern, Some(100), None);
+                let mut stream = std::pin::pin!(stream);
+                while let Some(page) = stream.next().await {
+                    for key in page_keys(&page.map_err(map_err)?) {
+                        let _: i64 = self.client.del(key).await.map_err(map_err)?;
+                    }
+                }
+            } else {
+                let stream = self.client.scan(pattern, Some(100), None);
+                let mut stream = std::pin::pin!(stream);
+                while let Some(page) = stream.next().await {
+                    let keys = page_keys(&page.map_err(map_err)?);
+                    if keys.is_empty() {
+                        continue;
+                    }
+                    let _: i64 = self.client.del(keys).await.map_err(map_err)?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn url_path_database_parsing() {
+            assert_eq!(url_path_database("redis://127.0.0.1:6379/3"), Some("3"));
+            assert_eq!(url_path_database("redis://127.0.0.1:6379"), None);
+            assert_eq!(url_path_database("redis://127.0.0.1:6379/"), None);
+            assert_eq!(
+                url_path_database("redis-cluster://127.0.0.1:7000/3?node=127.0.0.1:7001"),
+                Some("3")
+            );
+        }
+
+        #[test]
+        fn standalone_url_path_database_is_used() {
+            let config = build_config("redis://127.0.0.1:6379/3", None).unwrap();
+            assert_eq!(config.database, Some(3));
+        }
+
+        #[test]
+        fn explicit_database_used_without_url_path() {
+            let config = build_config("redis://127.0.0.1:6379", Some(4)).unwrap();
+            assert_eq!(config.database, Some(4));
+        }
+
+        #[test]
+        fn explicit_database_overrides_url_path() {
+            let config = build_config("redis://127.0.0.1:6379/3", Some(4)).unwrap();
+            assert_eq!(config.database, Some(4));
+        }
+
+        #[test]
+        fn sentinel_url_is_parsed() {
+            let config = build_config(
+                "redis-sentinel://127.0.0.1:26379/2?sentinelServiceName=mymaster&node=127.0.0.1:26380",
+                None,
+            )
+            .unwrap();
+            assert!(config.server.is_sentinel());
+            assert_eq!(config.database, Some(2));
+        }
+
+        #[test]
+        fn cluster_url_is_parsed() {
+            let config =
+                build_config("redis-cluster://127.0.0.1:7000?node=127.0.0.1:7001", None).unwrap();
+            assert!(config.server.is_clustered());
+        }
+
+        #[test]
+        fn cluster_rejects_nonzero_explicit_database() {
+            let err = build_config(
+                "redis-cluster://127.0.0.1:7000?node=127.0.0.1:7001",
+                Some(3),
+            )
+            .unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("database 0"), "{msg}");
+            assert!(msg.contains('3'), "{msg}");
+        }
+
+        #[test]
+        fn cluster_rejects_nonzero_url_database() {
+            let err = build_config("redis-cluster://127.0.0.1:7000/3?node=127.0.0.1:7001", None)
+                .unwrap_err();
+            let msg = err.to_string();
+            assert!(msg.contains("database 0"), "{msg}");
+        }
+
+        /// 真实 Redis 的读写契约测试；未设置 `POTATO_TEST_REDIS_URL` 时跳过。
+        #[tokio::test]
+        async fn live_store_contract() {
+            use crate::Store;
+
+            let Ok(url) = std::env::var("POTATO_TEST_REDIS_URL") else {
+                return;
+            };
+            let ttl = Duration::from_secs(30);
+            let prefix = "potato-it:store:";
+            let store = RedisStore::connect(&url, None).await.unwrap();
+            store.del_by_prefix(prefix).await.unwrap();
+
+            let key = format!("{prefix}key");
+            let raw = [0xff_u8, 0x00, 0x80, b'\n'];
+            assert_eq!(store.get(&key).await.unwrap(), None);
+            store.set(&key, &raw, ttl).await.unwrap();
+            assert_eq!(store.get(&key).await.unwrap(), Some(raw.to_vec()));
+
+            assert!(store.renew_if_equal(&key, &raw, ttl).await.unwrap());
+            assert!(!store.renew_if_equal(&key, b"other", ttl).await.unwrap());
+            assert!(!store.set_nx(&key, b"other", ttl).await.unwrap());
+
+            store.del_if_equal(&key, b"other").await.unwrap();
+            assert_eq!(store.get(&key).await.unwrap(), Some(raw.to_vec()));
+            store.del_if_equal(&key, &raw).await.unwrap();
+            assert_eq!(store.get(&key).await.unwrap(), None);
+            store.del_if_equal(&key, &raw).await.unwrap();
+
+            assert!(store.set_nx(&key, b"owner", ttl).await.unwrap());
+            store.set(&format!("{prefix}other"), b"v", ttl).await.unwrap();
+            store.del_by_prefix(prefix).await.unwrap();
+            assert_eq!(store.get(&key).await.unwrap(), None);
+            assert_eq!(store.get(&format!("{prefix}other")).await.unwrap(), None);
         }
     }
 }
 
 #[cfg(feature = "redis")]
-pub use redis_stub::RedisStore;
+pub use redis_impl::{build_config, RedisStore};

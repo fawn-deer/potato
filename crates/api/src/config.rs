@@ -132,8 +132,16 @@ fn default_create_if_missing() -> bool {
 #[schemars(deny_unknown_fields)]
 pub struct RedisConfig {
     /// Redis 地址，cluster 模式必填；standalone 可留空以使用内存 Store。
+    /// 三种形式：单机 / 主从直连 `redis://host:6379/3`；
+    /// 主从高可用 `redis-sentinel://host:26379/0?sentinelServiceName=mymaster&node=host2:26379`；
+    /// 分片 `redis-cluster://host:7000?node=host2:7001&node=host3:7002`。
     #[serde(default)]
     pub url: String,
+    /// Redis 数据库编号（0-15）。显式设置时优先于 URL 路径中的库号；留空则使用 URL 路径（未指定为 0）。
+    /// Redis Cluster 不支持 SELECT，库号只能为 0。
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 15))]
+    pub database: Option<u8>,
 }
 
 /// 安全与会话。
@@ -192,5 +200,32 @@ impl AppConfig {
             figment = figment.merge(Data::<Toml>::file(p));
         }
         Ok(figment.extract()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use figment::providers::Serialized;
+
+    fn load_str(toml: &str) -> AppConfig {
+        Figment::from(Serialized::defaults(AppConfig::default()))
+            .merge(Data::<Toml>::string(toml))
+            .extract()
+            .unwrap()
+    }
+
+    #[test]
+    fn redis_database_defaults_to_none() {
+        let config = load_str("");
+        assert_eq!(config.redis.database, None);
+        assert!(config.redis.url.is_empty());
+    }
+
+    #[test]
+    fn redis_database_parsed_from_toml() {
+        let config = load_str("[redis]\nurl = \"redis://127.0.0.1:6379/3\"\ndatabase = 4\n");
+        assert_eq!(config.redis.database, Some(4));
+        assert_eq!(config.redis.url, "redis://127.0.0.1:6379/3");
     }
 }

@@ -29,6 +29,8 @@ just run
 
 `deploy/` 下的 `config*.toml` 为本地环境配置，不纳入版本库。
 
+配置 `[redis] url` 后，管理端会话与后台任务锁会存入 Redis；Redis 库号可用 URL 路径（`redis://host:6379/3`）或 `[redis] database` 指定，显式字段优先。拓扑按 scheme 区分：`redis://`（单机/主从直连）、`redis-sentinel://`（Sentinel 主从高可用）、`redis-cluster://`（分片，仅支持 database 0）。未配置时使用进程内内存 Store。
+
 日志默认以文本行输出到 stdout；设置 `[log] format = "json"` 可切换为单行 JSON。日志级别由 `RUST_LOG` 控制，未设置时为 `info`（其中 sqlx 为 `warn`）。
 
 首次部署默认没有管理员账号：打开页面会进入 `#/init` 初始化向导，设置账号与密码后直接进入后台；此后该路由自动跳转到后台首页。
