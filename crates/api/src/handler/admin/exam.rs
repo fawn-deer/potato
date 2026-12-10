@@ -430,6 +430,27 @@ pub async fn import_candidates(
     })
 }
 
+/// 下载名单导入 Excel 模板：表头为姓名 / 账号 / 部门，含一行示例。
+/// 部门可留空；第一行为表头，导入时跳过。
+pub async fn candidate_template(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Path(id): Path<i32>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    repos::exam::find_by_id(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("考试不存在".into()))?;
+    let bytes = crate::excel::roster_template()?;
+    let disposition = crate::download::attachment("名单导入模板.xlsx", "roster-template.xlsx");
+    Ok((
+        [
+            ("content-type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_owned()),
+            ("content-disposition", disposition),
+        ],
+        bytes,
+    ))
+}
+
 /// 移除名单人员。
 pub async fn remove_candidate(
     State(state): State<AppState>,

@@ -4,9 +4,9 @@ import {
   Select, Space, Switch, Table, Upload,
 } from 'antd';
 import type { TableColumnsType, UploadFile } from 'antd';
-import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { adminApi } from '../shared/api';
+import { adminApi, downloadBlob } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
 import { statusLabel, statusTone } from '../shared/types';
 import { fmtScore, dateOnly } from '../shared/format';
@@ -363,36 +363,43 @@ function ExamPreview({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) 
   );
 }
 
-function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
+function QRModal({ exam, onClose }: { exam: ExamRow; onClose: () => void }) {
   const [info, setInfo] = useState<any>(null);
   useEffect(() => { adminApi.qrcode(exam.id).run().then(setInfo).catch(() => {}); }, [exam.id]);
+  const draft = statusCodeOf(exam.status) === 0;
   const ulid = info?.public_id || exam.public_id || exam.ulid || '';
   const link = location.protocol === 'file:'
     ? `${location.href.split('#')[0]}#/e/${ulid}`
     : `${location.origin}/e/${ulid}`;
+  const linkText = ulid ? `/e/${ulid}` : '—';
+  const hasPassword = exam.has_password ?? Boolean(exam.password ?? exam.unified_password);
   const cells = Array.from({ length: 289 }, (_, i) => {
     const r = ((i * 7919 + ulid.length * 104729) % 100) / 100;
     return <i key={i} className={r > 0.48 ? '' : 'off'} />;
   });
   return (
-    <Modal title={`考试二维码 · ${sessionOf(exam)}`} subtitle="扫码进入本场登录页，二维码与场次绑定" onClose={onClose}
+    <Modal title={`考试二维码 · ${sessionOf(exam)}`}
+      subtitle={draft ? '考试尚未发布，发布后二维码才会生效' : '扫码进入本场登录页，二维码与场次绑定'} onClose={onClose}
       footer={<Space>
         <Button onClick={onClose}>关闭</Button>
         <Button type="primary" onClick={() => {
           try { navigator.clipboard?.writeText(link); } catch { /* ignore */ }
-          toast('已复制考试链接：/e/' + ulid);
+          toast(draft ? `已复制考试链接（发布后生效）：${linkText}` : `已复制考试链接：${linkText}`);
         }}>复制链接</Button>
       </Space>}>
-      <div className="qr-box">
+      {draft && <Alert type="warning" showIcon title="考试尚未发布，考生暂时无法进入；发布后二维码自动生效" />}
+      <div className="qr-box" style={draft ? { marginTop: 12 } : undefined}>
         <div className="qr">{info?.url?.startsWith('blob:')
           ? <Image src={info.url} alt="考试二维码" width="100%" height="100%" style={{ objectFit: 'contain' }} preview={false} />
           : <div className="qr-grid">{cells}</div>}</div>
         <div style={{ flex: 1, minWidth: 200, fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>
           <div><b style={{ color: 'var(--ink)' }}>{exam.name}</b></div>
           <div>{sessionOf(exam)} · {exam.duration ?? exam.duration_minutes} 分钟</div>
-          <div>链接：<span className="mono">/e/{ulid}</span></div>
-          <div>统一密码：<span className="mono">{exam.password ?? exam.unified_password}</span></div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{info?.url?.startsWith('blob:') ? '二维码由后端生成，内容指向 /e/{ULID}' : '本机可用 '}<code>#/e/{ulid}</code> 直接打开本场</div>
+          <div>链接：<span className="mono">{linkText}</span></div>
+          <div>统一密码：{hasPassword ? '已设置' : '未设置'}</div>
+          {draft
+            ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>发布后可扫码或通过链接进入</div>
+            : <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{info?.url?.startsWith('blob:') ? '二维码由后端生成，内容指向 /e/{ULID}' : '本机可用 '}<code>{ulid ? `#/e/${ulid}` : '—'}</code> 直接打开本场</div>}
         </div>
       </div>
     </Modal>
@@ -420,6 +427,12 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
     if (closeModal) setModal(null);
     refresh();
   }).catch((e: any) => toast(e.message || '操作失败'));
+
+  function downloadTemplate() {
+    adminApi.downloadRosterTemplate(exam.id).run()
+      .then(blob => { downloadBlob(blob, '名单导入模板.xlsx'); toast('模板已下载'); })
+      .catch((e: any) => toast(e.message || '下载模板失败'));
+  }
 
   const columns: TableColumnsType<CandidateDTO> = [
     { title: '姓名', width: 110, render: (_: unknown, c: CandidateDTO) => <b>{c.name}</b> },
@@ -466,6 +479,7 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
         <Space style={{ marginBottom: 12 }} wrap>
           <Button size="small" onClick={() => setModal({ kind: 'add' })}>手动添加</Button>
           <Button size="small" icon={<UploadOutlined />} onClick={() => setModal({ kind: 'import' })}>导入 Excel</Button>
+          <Button size="small" icon={<DownloadOutlined />} onClick={downloadTemplate}>下载模板</Button>
           <Button size="small" onClick={() => setModal({ kind: 'copy' })}>复制历史名单</Button>
           <span className="muted" style={{ fontSize: 12 }}>名单共 {list.length} 人 · 仅在本场有效</span>
         </Space>
@@ -495,6 +509,11 @@ function ImportRoster({ exam, onClose, onDone }: {
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  function downloadTemplate() {
+    adminApi.downloadRosterTemplate(exam.id).run()
+      .then(blob => { downloadBlob(blob, '名单导入模板.xlsx'); toast('模板已下载'); })
+      .catch((e: any) => toast(e.message || '下载模板失败'));
+  }
   function submit() {
     if (!file) { setErr('请选择 Excel 文件'); return; }
     setBusy(true);
@@ -518,6 +537,9 @@ function ImportRoster({ exam, onClose, onDone }: {
         <p className="ant-upload-text">点击或拖拽 Excel 文件到此处</p>
         <p className="ant-upload-hint">表头包含姓名、账号、部门三列；已存在的账号自动跳过</p>
       </Upload.Dragger>
+      <div style={{ marginTop: 8 }}>
+        <Button type="link" size="small" icon={<DownloadOutlined />} onClick={downloadTemplate} style={{ paddingInline: 0 }}>下载模板</Button>
+      </div>
       {err && <Alert style={{ marginTop: 12 }} type="error" showIcon title={err} />}
     </Modal>
   );

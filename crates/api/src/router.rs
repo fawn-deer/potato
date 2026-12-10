@@ -91,6 +91,10 @@ pub fn app_router(state: AppState) -> Router {
             post(admin_exam::import_candidates),
         )
         .route(
+            "/exams/{id}/candidates/template",
+            get(admin_exam::candidate_template),
+        )
+        .route(
             "/exams/{id}/candidates/copyable",
             get(admin_exam::copyable_exams),
         )

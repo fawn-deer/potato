@@ -690,6 +690,8 @@ export const adminApi = {
     });
     return assertOk(await res.json() as ApiEnvelope<import('./types').RosterResultDTO>, 'admin');
   }),
+  downloadRosterTemplate: (examId: string | number) => wrap(() =>
+    requestBinary(`/api/admin/exams/${examId}/candidates/template`)),
   deleteCandidate: (examId: string | number, cid: string | number) => wrap(() =>
     request('DELETE', `/api/admin/exams/${examId}/candidates/${cid}`)),
   retakeCandidate: (examId: string | number, cid: string | number) => wrap(() =>

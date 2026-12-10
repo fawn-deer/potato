@@ -221,8 +221,29 @@ pub fn question_template() -> Result<Vec<u8>, AppError> {
     workbook.save_to_buffer().map_err(template_err)
 }
 
+/// 名单导入模板表头：姓名 / 账号 / 部门。
+pub const ROSTER_TEMPLATE_HEADERS: &[&str] = &["姓名", "账号", "部门"];
+
+/// 生成名单导入模板：表头 + 一行完整示例。
+pub fn roster_template() -> Result<Vec<u8>, AppError> {
+    let mut workbook = Workbook::new();
+    let sheet = workbook.add_worksheet();
+    for (col, header) in ROSTER_TEMPLATE_HEADERS.iter().enumerate() {
+        sheet.write_string(0, col as u16, *header).map_err(roster_template_err)?;
+    }
+    let sample: &[&str] = &["张三", "A001", "生产部"];
+    for (col, value) in sample.iter().enumerate() {
+        sheet.write_string(1, col as u16, *value).map_err(roster_template_err)?;
+    }
+    workbook.save_to_buffer().map_err(roster_template_err)
+}
+
 fn template_err(e: XlsxError) -> AppError {
     AppError::Internal(format!("生成题目模板失败: {e}"))
+}
+
+fn roster_template_err(e: XlsxError) -> AppError {
+    AppError::Internal(format!("生成名单模板失败: {e}"))
 }
 
 #[cfg(test)]
@@ -248,6 +269,17 @@ mod tests {
         assert_eq!(judge.options.len(), 2);
         assert_eq!(judge.options[0].label, "T");
         assert!(judge.options[0].is_correct);
+    }
+
+    #[test]
+    fn roster_template_parses_to_one_sample_row() {
+        let bytes = roster_template().expect("生成模板");
+        assert!(bytes.starts_with(b"PK"), "模板应为 xlsx 压缩包");
+        let rows = parse_roster(&bytes).expect("解析模板");
+        assert_eq!(rows.len(), 1, "模板含一行示例");
+        assert_eq!(rows[0].name, "张三");
+        assert_eq!(rows[0].account, "A001");
+        assert_eq!(rows[0].dept.as_deref(), Some("生产部"));
     }
 
     #[test]
