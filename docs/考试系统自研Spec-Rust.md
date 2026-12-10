@@ -64,7 +64,7 @@ exam/
 ├── crates/
 │   ├── api/                       # axum 应用
 │   │   ├── src/bin/server.rs      # 服务入口
-│   │   ├── src/bin/job.rs         # CLI：settle-expired / score / check-config
+│   │   ├── src/bin/job.rs         # CLI：migrate / advance / settle-expired / score / check-config
 │   │   ├── src/router.rs
 │   │   ├── src/state.rs
 │   │   ├── src/middleware/        # 会话、审计、错误映射
@@ -114,7 +114,7 @@ Redis 库号可通过 URL 路径（`redis://host:6379/3`）或 `redis.database` 
 
 Redis 拓扑由 URL scheme 决定：`redis://` 为单机或主从直连（连主节点），`redis-sentinel://` 为主从高可用（Sentinel，需 `sentinelServiceName`），`redis-cluster://` 为分片（Redis Cluster，仅支持 database 0）。
 
-`cluster` 下迁移由独立 Job / InitContainer 执行；`standalone` 启动时自动迁移。
+`cluster` 下迁移由独立 Job / InitContainer 执行 `job migrate`（server 不自动迁移，首次启动/升级必须先跑）；`standalone` 启动时自动迁移。
 - 文件型 SQLite：连接串指向的文件不存在时，按 `database.create_if_missing`（默认 `true`）自动创建文件及父目录；设为 `false` 时连接失败并退出，避免 DSN 拼写错误被静默建空库。内存库与 PG/MySQL 不受此开关影响。
 
 ---
@@ -556,7 +556,7 @@ pub trait Store: Send + Sync {
 | 考生会话 | `sess:cand:{sid}` | 考试时长 + 10min |
 | 考生当前会话 | `sess:cur:{candidate_id}` | 同上 |
 | 判分队列去重 | `cache:score_pending:{sheet_id}` | 10min |
-| 任务锁 | `job:lock:settle-expired` / `job:lock:advance-exam` | 60s，执行中续期 |
+| 任务锁 | `job:lock:exam-ticker`（调度器与 `job advance/settle-expired/score` 共用） | 60s，执行中续期 |
 
 - 单设备互踢：考生登录写 `sess:cand:{sid}` 并覆盖 `sess:cur:{candidate_id}`；请求校验 sid 与 current 一致，不一致返回 `40102`。
 - 管理端没有单设备限制；所有管理端接口都要求管理员会话。
@@ -799,6 +799,16 @@ X-Session-Id: {sid}
 
 进程内 ticker，两种模式都启动；每 60 秒一轮；执行前抢租约锁（内存或 Redis），TTL 60s、每 20s 续期，续期失败立即中止本轮。
 
+同一套阶段也可由 CLI 手动触发，用法 `job <子命令> [config.toml]`：
+
+| 子命令 | 作用 |
+| --- | --- |
+| `migrate` | 执行数据库迁移；幂等，只连数据库、不连 Redis。`cluster` 首次启动/升级必须由它完成 |
+| `advance` | 阶段 A：已到进入时间的 `published` 考试置 `ongoing` |
+| `settle-expired` | 阶段 B：结算超时答卷；只改状态，不判分 |
+| `score` | 阶段 C：批量判分待判分答卷，按每份答卷所属考试的多选策略（考试级优先，回退全局） |
+| `check-config` | 静态校验配置，有问题逐条打印并非 0 退出 |
+
 | 阶段 | 条件 | 动作 |
 | --- | --- | --- |
 | A 状态推进 | `status=published` 且 `now >= earliest_enter_at` | 置 `ongoing` |
@@ -806,8 +816,12 @@ X-Session-Id: {sid}
 | C 判分兜底 | `status=submitted` | 同 8.6 判分（跳过已入队的） |
 
 - 所有更新用条件更新（仅当状态为预期值才写），重复执行无副作用。
+- 三个写操作子命令（`advance` / `settle-expired` / `score`）与调度器抢同一把锁 `job:lock:exam-ticker`；抢不到时打印「另一个 job 正在运行」并以 0 退出。未配置 Redis（内存 Store）时无法跨进程加锁，子命令跳过锁并打印说明。
+- `settle-expired` 只把超时答卷置为 `submitted`，不触发判分：server 在线时由调度器下一轮兜底，server 停机时运维需再跑一次 `job score`。
+- 单条坏数据逐条隔离：解析或处理失败只计一次失败并记 `tracing::error!`，继续处理后续答卷，不阻塞整轮。
+- 同一答卷连续判分失败 3 次（`score_attempts` 累加）转 `score_failed`，之后不再自动重试，需人工排查并重判。
 - `score_failed` 不参与自动重试，只在管理员手动重判后回到判分流程。
-- 队列满时丢弃，由阶段 C 兜底；判分接口不对外暴露。
+- 队列满时不静默丢弃：回滚去重键并打 `warn` 日志，由阶段 C 下一轮兜底；判分接口不对外暴露。
 
 ---
 
@@ -949,9 +963,9 @@ services:
 ```
 
 - 镜像内默认配置使用 `sqlite://data/exam.db`，数据目录挂载到 `/app/data`。
-- 迁移：`standalone` 启动执行；`cluster` 由 Job 执行。
+- 迁移：`standalone` 启动执行；`cluster` 由 `job migrate` 执行（server 在 cluster 下不自动迁移，升级前先跑）。
 - 备份：SQLite 复制 `exam.db`（先 WAL checkpoint）；PostgreSQL / MySQL 用 `pg_dump` / `mysqldump`。
-- 健康检查：`/healthz`（存活）、`/readyz`（数据库 + 存储）。
+- 健康检查：`/healthz`（存活）、`/readyz`（数据库 + 判分队列统计）。
 - 日志：stdout 文本（默认）或 JSON，由配置 `log.format` 决定。
 - 外网访问：反向代理 / 隧道均可；二维码链接基于配置文件中的 `server.public_base_url` 生成。
 

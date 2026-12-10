@@ -27,6 +27,29 @@ fmt:
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
 
+# job 子命令默认使用的配置文件，可直接追加参数覆盖（如 `just job-score deploy/other.toml`）
+job-config := "deploy/config.dev.toml"
+
+[doc("执行数据库迁移（cluster 部署首次启动/升级必须先跑），可传配置文件路径")]
+job-migrate cfg=job-config: build
+    ./target/debug/job migrate {{cfg}}
+
+[doc("把已到进入时间的考试推进为进行中，可传配置文件路径")]
+job-advance cfg=job-config: build
+    ./target/debug/job advance {{cfg}}
+
+[doc("结算超时答卷（不判分；server 停机时需再执行 just job-score）")]
+job-settle cfg=job-config: build
+    ./target/debug/job settle-expired {{cfg}}
+
+[doc("批量判分待判分答卷（按考试级多选策略），可传配置文件路径")]
+job-score cfg=job-config: build
+    ./target/debug/job score {{cfg}}
+
+[doc("校验配置文件（listen/redis/dsn/cluster 约束），可传配置文件路径")]
+job-check cfg=job-config: build
+    ./target/debug/job check-config {{cfg}}
+
 [doc("构建前端产物（web/dist，需要 bun）")]
 web-build:
     cd web && bun run build
