@@ -186,9 +186,8 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           </div>}
           {step === 'entry' && <div className="pending"><div className="spinner" /><div>正在定位考试…</div></div>}
           {step === 'login' && <div className="login-wrap">
-            <div className="login-logo">考</div>
-            <h2>考生登录</h2>
-            <p className="sub">{entry?.session_name} · {entry?.exam_name || entry?.name}</p>
+            <h1 className="exam-title">{entry?.exam_name || entry?.name || '考试'}</h1>
+            <p className="exam-session">{entry?.session_name || ''}</p>
             <div className="field-lg"><label>账号</label><input value={account} onChange={e => setAccount(e.target.value)} placeholder="请输入账号" /></div>
             <div className="field-lg"><label>本场统一密码</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="请输入密码" /></div>
             <button className="btn btn-block" onClick={doLogin}>登录并进入考试</button>

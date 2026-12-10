@@ -224,6 +224,8 @@ td b{color:var(--ink);font-weight:600}
 .h5-pad textarea{width:100%;min-height:130px;border:1px solid var(--line);border-radius:11px;padding:12px;font-size:14px;line-height:1.6;resize:vertical;outline:none;color:var(--ink)}
 .h5-pad textarea:focus{border-color:var(--brand)}
 .login-wrap{padding:36px 26px 24px}
+.login-wrap .exam-title{margin:0 0 6px;font-size:24px;font-weight:700;line-height:1.35;color:var(--ink)}
+.login-wrap .exam-session{margin:0 0 26px;color:var(--ink-2);font-size:15px;font-weight:600}
 .login-wrap h2{margin:0 0 6px;font-size:21px}
 .login-wrap .sub{color:var(--ink-3);font-size:13px;margin:0 0 24px}
 .field-lg{margin-bottom:14px}
@@ -282,6 +284,25 @@ td b{color:var(--ink);font-weight:600}
   .content{padding:16px}
   .phone{width:100%;max-width:390px;height:auto;min-height:720px;box-shadow:none;border-radius:0;border:1px solid var(--line)}
   .form-grid{grid-template-columns:1fr}
+}
+
+/* ---------- 考生端 PC 布局：去掉手机外框，使用宽卡片 ---------- */
+@media (min-width:821px){
+  .exam-wrap{min-height:100vh;align-items:center;justify-content:center;padding:48px 24px;background:var(--bg)}
+  .phone{width:min(760px,100%);height:auto;min-height:0;max-height:none;border-radius:18px;box-shadow:var(--shadow);border:1px solid var(--line);overflow:visible;display:block}
+  .ph-status{display:none}
+  .ph-body{height:auto;max-height:none;overflow:visible}
+  .login-wrap{padding:56px 64px 44px}
+  .login-wrap .exam-title{font-size:34px;margin-bottom:8px}
+  .login-wrap .exam-session{font-size:18px;margin-bottom:32px}
+  .field-lg{margin-bottom:18px}
+  .field-lg label{font-size:13px}
+  .field-lg input{padding:13px 15px;font-size:15px}
+  .login-wrap .btn.btn-block{padding:13px 18px;font-size:15.5px}
+  .h5-head{padding:18px 26px 16px}
+  .h5-head .t{font-size:18px}
+  .h5-pad{padding:22px 26px 30px}
+  .notice{padding:28px 30px}
 }
 
 /* ---------- antd 组件最小适配 ---------- */
