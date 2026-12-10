@@ -177,7 +177,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   return (
     <div className="exam-wrap">
       <div className="phone">
-        <div className="ph-status"><span>9:41</span><span>考试模式</span></div>
+        {step !== 'login' && <div className="ph-status"><span>9:41</span><span>考试模式</span></div>}
         <div className="ph-body" id="phBody">
           {step === 'noexam' && <div className="pending">
             <div style={{ fontSize: 28, opacity: .4, marginBottom: 10 }}>▤</div>
@@ -192,9 +192,6 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             <div className="field-lg"><label>本场统一密码</label><input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="请输入密码" /></div>
             <button className="btn btn-block" onClick={doLogin}>登录并进入考试</button>
             {err && <div className="err-line show">{err}</div>}
-            <p className="muted" style={{ fontSize: 12, marginTop: 14, lineHeight: 1.7 }}>
-              须知：{noticeItems[0] || '进入后请先阅读考试须知'}。账号只在本场有效，请勿与他人共用账号。
-            </p>
           </div>}
           {step === 'notice' && <div>
             <div className="h5-head"><div className="t">{entry?.exam_name || entry?.name}</div><div className="s">{entry?.session_name} · {entry?.duration_minutes} 分钟 · 及格线 {entry?.pass_score} 分</div></div>
@@ -215,7 +212,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             </div>
             <div className="h5-pad">
               <span className={'q-type ' + (cur.type || cur.qtype)}>{TYPE_LABEL[(cur.type || cur.qtype) as keyof typeof TYPE_LABEL]} · {fmtScore(cur.score)} 分</span>
-              <p className="q-stem">{cur.stem}</p>
+              <p className="q-stem"><span className="q-no">{idx + 1}.</span> {cur.stem}</p>
               {(cur.type || cur.qtype) === 'essay'
                 ? <>
                   <textarea placeholder="请在此作答，不超过 500 字" value={String(answers[cur.item_public_id] || '')} onChange={e => answer(cur, e.target.value)} />
@@ -250,18 +247,26 @@ export function ExamApp({ publicId }: { publicId?: string }) {
               <button className="btn sec btn-block" style={{ marginTop: 10 }} onClick={() => { clearExamLocal(); setStep('login'); setAnswerReset(); }}>退出登录</button>
             </div>
           </div>}
-          {step === 'result' && result && <ResultView result={result} passLine={entry?.pass_score || 60} onSwitch={() => { clearExamLocal(); setResult(null); setStep('login'); setAnswerReset(); }} />}
+          {step === 'result' && result && <ResultView result={result} passLine={entry?.pass_score || 60} />}
         </div>
-        {step === 'answering' && <div className="ph-foot" id="phFoot">
-          <button className="btn sec" style={{ flex: '0 0 auto' }} onClick={() => {
-            setMarked(prev => ({ ...prev, [cur.item_public_id]: !prev[cur.item_public_id] }));
-            saveProgress();
-          }}>{marked[cur.item_public_id] ? '取消标记' : '标记'}</button>
-          <button className="btn sec" style={{ flex: '0 0 auto' }} onClick={() => setStep('sheet')}>答题卡</button>
-          <button className="btn" style={{ flex: 1 }} onClick={() => {
-            if (idx === questions.length - 1) openSubmitModal(questions, answers, () => doSubmit('manual'), () => {});
-            else { const next = idx + 1; setIdx(next); saveProgress(); }
-          }}>{idx === questions.length - 1 ? '交卷' : '下一题'}</button>
+        {step === 'answering' && <div className="ph-foot" id="phFoot" style={{ flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn sec" aria-label="上一题" disabled={idx === 0}
+              style={{ flex: '0 0 auto', minWidth: 52, fontSize: 16 }}
+              onClick={() => { setIdx(idx - 1); saveProgress(); }}>←</button>
+            <button className="btn sec" style={{ flex: '0 0 auto' }} onClick={() => {
+              setMarked(prev => ({ ...prev, [cur.item_public_id]: !prev[cur.item_public_id] }));
+              saveProgress();
+            }}>{marked[cur.item_public_id] ? '取消标记' : '标记'}</button>
+            <button className="btn sec" style={{ flex: '0 0 auto' }} onClick={() => setStep('sheet')}>答题卡</button>
+            <button className="btn sec" aria-label="下一题" disabled={idx === questions.length - 1}
+              style={{ flex: '0 0 auto', minWidth: 52, fontSize: 16 }}
+              onClick={() => { setIdx(idx + 1); saveProgress(); }}>→</button>
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn sec" style={{ flex: 1 }} onClick={() => { saveProgress(); toast('进度已保存'); }}>保存</button>
+            <button className="btn" style={{ flex: 1 }} onClick={() => openSubmitModal(questions, answers, () => doSubmit('manual'), () => {})}>交卷</button>
+          </div>
         </div>}
       </div>
       <aside className="aside-note">
@@ -310,7 +315,7 @@ function SheetModal({ questions, answers, marked, idx, onClose, onJump, onSubmit
   return <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="sheet-panel">
       <div className="sheet-head"><b>答题卡</b><button className="x-close" onClick={onClose}>×</button></div>
-      <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>已答 {questions.filter(q => isAnswered(q, answers[q.item_public_id])).length} / {questions.length} · 橙色描边为标记题</div>
+      <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>已答 {questions.filter(q => isAnswered(q, answers[q.item_public_id])).length} / {questions.length} · 右上角小旗为标记题</div>
       <div className="sheet-grid">
         {questions.map((q, i) => {
           const cls = (isAnswered(q, answers[q.item_public_id]) ? 'done ' : '') + (marked[q.item_public_id] ? 'mark ' : '') + (i === idx ? 'cur' : '');
@@ -323,7 +328,16 @@ function SheetModal({ questions, answers, marked, idx, onClose, onJump, onSubmit
   </div>;
 }
 
-function ResultView({ result, passLine, onSwitch }: { result: ExamResultDTO; passLine: number; onSwitch: () => void }) {
+/** 将时间字符串格式化为本地 YYYY-MM-DD HH:mm:ss；无法解析时原样返回。 */
+function fmtDateTime(v?: string): string {
+  if (!v) return '—';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return v;
+  const p = (n: number) => (n < 10 ? '0' + n : '' + n);
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function ResultView({ result, passLine }: { result: ExamResultDTO; passLine: number }) {
   const pending = result.status === 'pending_grading';
   const failed = result.status === 'score_failed';
   const allowQuery = result.allow_query !== false;
@@ -344,21 +358,17 @@ function ResultView({ result, passLine, onSwitch }: { result: ExamResultDTO; pas
   return <div className="result">
     <div className={'ok-badge' + (pending || failed ? ' pending-badge' : '')}>{pending || failed ? '⏳' : '✓'}</div>
     <h2>{pending ? '已交卷，等待阅卷' : failed ? '成绩处理中' : '交卷成功'}</h2>
-    <p className="who">{result.name} · {result.session_name}</p>
+    <p className="who">{result.exam_name} · {result.session_name} · {result.name}</p>
     {scoreBlock}
-    <div className="reenter">本场考试已完成：以下为成绩单，再次进入不再显示答题界面。</div>
     <div className="kv">
-      <div className="row"><span>姓名</span><b>{result.name}</b></div>
-      <div className="row"><span>场次</span><b>{result.session_name}</b></div>
       <div className="row"><span>考试名称</span><b>{result.exam_name}</b></div>
+      <div className="row"><span>场次</span><b>{result.session_name}</b></div>
+      <div className="row"><span>姓名</span><b>{result.name}</b></div>
       <div className="row"><span>分数</span><b>{!allowQuery ? '未开放查询' : total == null ? '待阅卷' : fmtScore(total) + ' 分'}</b></div>
-      <div className="row"><span>考试时间</span><b>{result.submit_at}</b></div>
+      <div className="row"><span>考试时间</span><b>{fmtDateTime(result.submit_at)}</b></div>
       <div className="row"><span>用时</span><b>{fmtDuration(result.duration_seconds || 0)}</b></div>
       <div className="row"><span>客观题 / 主观题</span><b>{!allowQuery ? '未开放查询' : `${fmtScore(result.objective_score)} / ${result.subjective_score == null ? '待阅卷' : fmtScore(result.subjective_score)}`}</b></div>
-      <div className="row"><span>交卷方式</span><b>{result.submit_type}</b></div>
       <div className="row"><span>异常记录</span><b>{result.switches ? `切屏 ${result.switches} 次` : '无'}</b></div>
     </div>
-    <p className="muted" style={{ fontSize: 12, textAlign: 'left', margin: '14px 0 0' }}>成绩已记录，如需成绩证明请联系培训管理员。</p>
-    <div style={{ padding: '16px 0 0' }}><button className="btn sec btn-block" onClick={onSwitch}>换一个账号进入本场</button></div>
   </div>;
 }
