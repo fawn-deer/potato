@@ -88,7 +88,8 @@ fn render_example(schema: &Value) -> String {
         "# 配置只来自 TOML 文件（启动时的第一个命令行参数），不读取环境变量；".to_owned(),
         "# 唯一例外是日志级别 RUST_LOG（未设置时为 info）。".to_owned(),
         "#".to_owned(),
-        "# 用法：复制为 config.toml，按需取消注释并修改，然后 ./server config.toml。".to_owned(),
+        "# 用法：按需取消注释并修改，然后 ./server config.toml；不传参数则使用内置默认值。"
+            .to_owned(),
         "# 首行 #:schema 指向同目录的 config.schema.json，编辑器（TOML 插件 / taplo LSP）".to_owned(),
         "# 可据此提供自动补全、悬浮说明与校验；移动文件时请一并带上 schema。".to_owned(),
     ];
