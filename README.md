@@ -62,9 +62,9 @@ cluster 下用 SQLite 或没配 Redis 会直接拒绝启动，不降级。standa
 ## 多平台发布
 
 ```bash
-just dist                      # 默认：配置包，不编译 Rust，秒级
-WITH_BINARIES=1 just dist      # 完整包：额外编译并打入 server
-./scripts/package.sh aarch64-unknown-linux-musl   # 只打某个目标
+just dist                      # 默认：完整包，编译并打入 server（6 平台）
+just dist-config               # 只打配置包，不编译 Rust，秒级
+./scripts/package.sh aarch64-unknown-linux-musl   # 只打某个目标（默认配置包，加 WITH_BINARIES=1 打完整包）
 ```
 
 | 平台标识 | Rust target | 归档 |
@@ -76,9 +76,14 @@ WITH_BINARIES=1 just dist      # 完整包：额外编译并打入 server
 | windows-amd64 | `x86_64-pc-windows-gnullvm` | `dist/potato-<version>-windows-amd64.zip` |
 | windows-arm64 | `aarch64-pc-windows-gnullvm` | `dist/potato-<version>-windows-arm64.zip` |
 
-两种模式都产出上面 6 个归档，包内固定为 `config.toml`（由 `deploy/config.example.toml` 改名，全注释）+ `config.schema.json` + `README.txt`；`WITH_BINARIES=1` 额外含 `server`（Windows 为 `server.exe`）。**`job` 不打进发布包**，需要时用源码构建（`just build` 后用 `./target/debug/job`）。
+| 模式 | 命令 | 包内容 |
+| --- | --- | --- |
+| 完整包（默认） | `just dist` | `server`（Windows 为 `server.exe`）+ `config.toml` + `config.schema.json` + `README.txt` |
+| 配置包 | `just dist-config` | `config.toml` + `config.schema.json` + `README.txt` |
 
-完整包需要交叉编译工具链（仅 `WITH_BINARIES=1` 需要）：
+两种模式都产出上面 6 个平台归档。包内 `config.toml` 由 `deploy/config.example.toml` 改名（全注释，取消注释即覆盖内置默认值）。**`job` 不打进发布包**（也从不参与编译），需要时用源码构建（`just build` 后用 `./target/debug/job`）。
+
+工具链：`just dist` 需要 zig / cargo-zigbuild / rustup targets，`just dist-config` 不需要（不编译 Rust、不检查工具链）。
 ```bash
 brew install zig
 cargo install cargo-zigbuild
@@ -86,7 +91,7 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
   aarch64-apple-darwin x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
 ```
 
-脚本固定三阶段：先生成配置产物（`just schema`，已最新则跳过），再逐目标编译 `server`（仅完整模式），最后统一打包并打印汇总表。完整模式下缺工具链的目标仍产出配置包，但整体退出码非 0。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），无 tag 时用 workspace 版本；`dist/` 已 gitignore。
+脚本固定三阶段：先生成配置产物（`just schema`，已最新则跳过），再逐目标交叉编译 `server`（仅 `just dist`），最后统一打包并打印汇总表。`just dist` 下缺工具链的目标仍产出配置包，但整体退出码非 0。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），无 tag 时用 workspace 版本；`dist/` 已 gitignore。
 
 ## 运维
 

@@ -66,9 +66,13 @@ web-build:
 [doc("构建前端产物后编译后端（发布/首次构建用）")]
 release: web-build build
 
-[doc("构建多平台 release 包（linux/darwin/windows × amd64/arm64，输出到 dist/）；默认只打配置包，完整包用 WITH_BINARIES=1")]
+[doc("打包 release（含 server 二进制，6 平台；job 不打进包）")]
 dist:
-    ./scripts/package.sh
+    WITH_BINARIES=1 ./scripts/package.sh
+
+[doc("只打配置包（config.toml + schema + 说明，不含可执行文件）")]
+dist-config:
+    WITH_BINARIES=0 ./scripts/package.sh
 
 [doc("删除 Rust 构建产物（target/）")]
 clean:

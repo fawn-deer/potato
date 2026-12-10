@@ -6,20 +6,24 @@
 #   阶段 1/3  生成配置产物：一次 `just schema`（已是最新则跳过），产出
 #             deploy/config.schema.json 与 deploy/config.example.toml。
 #   阶段 2/3  编译各平台 server 二进制（仅 WITH_BINARIES=1；默认模式直接跳过）。
+#             只编译 server；job 按发布约定不打进包，故不编译。
 #   阶段 3/3  统一打包：配置包固定含 config.toml + config.schema.json +
 #             README.txt；完整包额外含 server（Windows 为 server.exe）。
 #             WITH_BINARIES=1 下编译失败/跳过的目标仍产出配置包，但整体退出码非 0。
 #
-# 两种模式：
+# 两种模式（just 配方已封装好，优先用 just）：
 #   WITH_BINARIES=0（默认，schema-only）——不编译 Rust、不检查交叉编译工具链。
-#   WITH_BINARIES=1（with-binaries）——逐目标交叉编译 server 并打入包内。
+#                                        即 `just dist-config`。
+#   WITH_BINARIES=1（with-binaries）——逐目标交叉编译 server 并打入包内；
+#                                      即 `just dist`（默认发布入口）。
 #
 # 产物输出到仓库根 dist/（已 gitignore）。
 #
 # 用法：
-#   ./scripts/package.sh [target...]   # 不传参数表示全部 6 个目标
-#   just dist                          # 默认 schema-only
-#   WITH_BINARIES=1 just dist          # 完整包（需 zig / cargo-zigbuild / rust target）
+#   just dist                        # 默认发布包：含 server（等价于 WITH_BINARIES=1）
+#   just dist-config                 # 只打配置包，不含可执行文件（等价于默认 WITH_BINARIES=0）
+#   ./scripts/package.sh [target...] # 直连脚本：不传参数表示全部 6 个目标，且默认 schema-only
+#   WITH_BINARIES=1 ./scripts/package.sh          # 直连脚本打完整包
 #
 # with-binaries 缺工具链时只跳过相关目标并提示安装命令，不影响其它目标。
 set -euo pipefail
@@ -32,8 +36,8 @@ PKG_NAME="potato"
 SCHEMA_PATH="deploy/config.schema.json"
 EXAMPLE_PATH="deploy/config.example.toml"
 
-# 是否把 server 二进制打进包里；默认 0（暂时只打 schema）。
-# 需要完整包时：WITH_BINARIES=1 just dist
+# 是否把 server 二进制打进包里；脚本默认 0（无参数直连跑仍是配置包，避免误触发长时间编译）。
+# 走 just 时：`just dist` = WITH_BINARIES=1（完整包），`just dist-config` = 0（配置包）。
 WITH_BINARIES="${WITH_BINARIES:-0}"
 if [[ "$WITH_BINARIES" != "0" && "$WITH_BINARIES" != "1" ]]; then
   echo "!! WITH_BINARIES 只能是 0 或 1（当前：${WITH_BINARIES}）" >&2
@@ -392,6 +396,7 @@ main() {
   echo "=== 阶段 2/3：编译二进制 ==="
   local idx ok=0 skipped=0 failed=0
   if [[ "$WITH_BINARIES" == "1" ]]; then
+    echo "==> 只编译 server（逐目标）；未编译 job（按发布约定不进包）"
     ensure_web_dist
     for idx in "${selected[@]}"; do
       IFS='|' read -r target platform ext builder <<<"${TARGETS[$idx]}"
@@ -409,8 +414,9 @@ main() {
       IFS='|' read -r target platform ext builder <<<"${TARGETS[$idx]}"
       printf '   %-12s %-8s %s\n' "$platform" "${C_STATUS[$idx]}" "${C_DETAIL[$idx]}"
     done
+    echo "-- 仅编译 server；未编译 job（按发布约定不进包）"
   else
-    echo "==> 跳过二进制编译（schema-only 模式）"
+    echo "==> 跳过二进制编译（schema-only 模式，配置包不含可执行文件）"
     for idx in "${selected[@]}"; do
       C_STATUS[$idx]="skipped"
       C_DETAIL[$idx]="schema-only 模式未编译"
