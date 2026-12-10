@@ -1,45 +1,71 @@
 # potato
 
-培训考试系统（本地/私有化部署，单组织单租户，仅中文）。
+培训考试系统：单组织单租户，管理端维护题库、试卷、考试、名单、阅卷与成绩，考生扫码或点链接在手机 H5 上答题。可本地运行，也可私有化单机或集群部署。
 
-- 技术栈：Rust（axum + sea-orm）+ React 18（Vite + antd，管理端）
-- 详细设计见 `docs/考试系统自研Spec-Rust.md`
+技术栈：Rust（axum + sea-orm）+ React 18 / TypeScript（Vite；管理端用 antd，考生端轻量 H5）。前端产物在编译期嵌入二进制，运行时只有一个进程加一份 TOML 配置。
 
-## 文档
+## 功能概览
 
-| 文件 | 说明 |
-| --- | --- |
-| `docs/考试系统需求文档.md` | 需求与实现文档（FR 编号、数据模型、风险） |
-| `docs/考试系统自研Spec-Rust.md` | Rust 实现规格（DDL / API / 流程 / 验收） |
-| `docs/运维手册.md` | 部署运维（启动检查、job 子命令、cron 兜底、健康检查、故障处理） |
-| `docs/考试系统原型.html` | 单文件可交互原型（后台 + 考生端 H5） |
-| `deploy/config.schema.json` | 配置文件 JSON Schema（结构校验、字段含义与默认值），由构建自动生成 |
+- **题库 / 试卷**：题库与题目增删改查，Excel 导入导出与模板；试卷支持固定题、随机抽题规则、自建题混排，题目与选项乱序，卷面校验与预览
+- **考试 / 名单**：场次、进入时间窗、时长、及格线、统一密码、多选判分策略；发布时冻结卷面，二维码 / 链接下发；名单支持手工添加、Excel 导入、跨场复制、补考
+- **阅卷 / 成绩**：客观题自动判分，主观题按人 / 按题批阅，支持重判；成绩单、统计、逐题正确率与导出
+- **设置**：系统名称、默认及格线、多选策略、查分开关、切屏阈值、管理员与操作日志
+- **考生端**：扫码或打开 `/e/{ULID}`，账号 + 统一密码登录；须知、倒计时、答题、答题卡、标记待查、断线续答；切屏行为记录、单设备在线；交卷后按开关查分
+
+## 快速开始（本地开发）
+
+```bash
+cd web && bun install && cd ..   # 安装前端依赖（需要 bun）
+just web-build                   # 构建前端产物 web/dist
+just build                       # 生成配置 schema 并编译后端
+just run                         # 用 deploy/config.dev.toml 启动
+```
+
+浏览器打开 <http://localhost:8080>。首次启动自动建表并进入 `#/init` 初始化管理员，之后该路由自动跳到后台首页。也可直接跑二进制：`./target/debug/server deploy/config.dev.toml`；不传参数则用内置默认值（`0.0.0.0:8080` + `sqlite://exam.db` + standalone）。standalone 启动时自动执行数据库迁移，cluster 模式必须先跑 `just job-migrate`。
 
 ## 构建
 
-前端产物不入库，后端通过 `rust-embed` 在编译期嵌入 `web/dist`——所以全新 clone 后直接 `cargo build` 会因目录不存在而编译失败，发布前也必须先构建前端。
+前端产物不入库（`.gitignore` 忽略 `web/dist/`），后端通过 `rust-embed` 在**编译期**把 `web/dist` 嵌入二进制——所以全新 clone 直接 `cargo build` 会构建出没有前端资源的二进制，页面只提示「前端资源未构建」。
 
-```bash
-# 1. 构建前端产物（需要 bun），生成 web/dist
-just web-build
-# 2. 生成 config schema 并编译后端
-just build
-```
+- `just web-build`：只构建前端（`web/dist`），需要 bun
+- `just build`：生成 schema + 编译 workspace，要求 `web/dist` 已存在
+- `just release`：`just web-build` 后 `just build`，首次构建 / 发布用
 
-一步完成（发布 / 首次构建推荐）：`just release`，等价于 `just web-build` 后再 `just build`。本地已构建过 `web/dist` 时，日常迭代只需 `just build`。
+日常改后端只需 `just build`；改了前端要先 `just web-build`。Docker 镜像由 `Dockerfile` 多阶段构建，阶段 1 用 bun 构建前端，阶段 2 与 Rust 一起编译，无需本地预生成 `web/dist`。
 
-Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建前端，再拷入阶段 2 与 Rust 一起编译。
+## 配置
+
+配置只来自 TOML 文件（启动时的第一个命令行参数）与内置默认值，不读环境变量；唯一例外是日志级别 `RUST_LOG`（未设置时为 `info`，其中 sqlx 为 `warn`）。文件或字段缺失都回落默认值。`deploy/config.example.toml` 是全注释模板（入库），`deploy/config.schema.json` 是 JSON Schema；两者都由 `just schema` 从 `AppConfig` 生成（已最新则跳过），`just build` / `just test` 会自动触发。改配置结构后跑一次 `just build`，直接 `cargo build` 不会同步 schema。
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `server.listen` | `0.0.0.0:8080` | 监听地址，`host:port` |
+| `server.public_base_url` | 空 | 对外基础地址，用于二维码里的考试链接；非空时须为 http(s) 绝对地址 |
+| `mode.mode` | `standalone` | `standalone` / `cluster` |
+| `database.dsn` | `sqlite://exam.db` | sqlite / postgres / postgresql / mysql |
+| `redis.url` | 空 | 留空用内存 Store；cluster 模式必填 |
+| `redis.database` | 未设置 | 0–15，优先于 URL 路径库号；Redis Cluster 只能为 0 |
+| `security.session_admin_ttl_hours` | `8` | 管理端会话有效期（小时） |
+| `log.format` | `text` | `text` / `json` |
+
+Redis 支持三种拓扑：`redis://`（单机 / 主从直连）、`redis-sentinel://`（Sentinel 高可用）、`redis-cluster://`（分片）。配置后管理端会话、考生会话与后台任务锁都进 Redis。
+
+## 部署
+
+| 模式 | 数据库 | Redis | 迁移 |
+| --- | --- | --- | --- |
+| `standalone` | SQLite / PostgreSQL / MySQL | 可选 | `server` 启动时自动迁移 |
+| `cluster` | 只能 PostgreSQL / MySQL | **必填** | 启动前必须先 `job migrate`，`server` 不会自动迁移 |
+
+cluster 下用 SQLite 或没配 Redis 会直接拒绝启动，不降级。standalone 使用文件型 SQLite 时会对数据目录取 `exam.db.lock` 排他锁，防止同机起两个实例。生产上先 `./job check-config config.toml` 静态校验配置（不连库不连 Redis），再按模式执行迁移与启动。
 
 ## 多平台发布
 
-发布包由 `scripts/package.sh` 生成（`just dist` 是其封装）。有两种模式：
-
-| 命令 | 产物 |
-| --- | --- |
-| `just dist` | 配置包：全注释 `config.toml` + `config.schema.json` + `README.txt`，不含可执行文件 |
-| `WITH_BINARIES=1 just dist` | 完整包：配置包内容 + `server` 二进制，需要 zig 交叉编译工具链 |
-
-默认 `just dist` 只打配置包：不编译 Rust、不检查 zig / cargo-zigbuild / rustup target、也不构建 `web/dist`，秒级完成。两种模式都产出下面 6 个按平台命名的归档（配置包内容与平台无关，命名保持一致，便于将来直接切回带二进制的完整包）：
+```bash
+just dist                      # 默认：配置包，不编译 Rust，秒级
+WITH_BINARIES=1 just dist      # 完整包：额外编译并打入 server
+./scripts/package.sh aarch64-unknown-linux-musl   # 只打某个目标
+```
 
 | 平台标识 | Rust target | 归档 |
 | --- | --- | --- |
@@ -50,96 +76,45 @@ Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建
 | windows-amd64 | `x86_64-pc-windows-gnullvm` | `dist/potato-<version>-windows-amd64.zip` |
 | windows-arm64 | `aarch64-pc-windows-gnullvm` | `dist/potato-<version>-windows-arm64.zip` |
 
-包内文件（同一层）：
+两种模式都产出上面 6 个归档，包内固定为 `config.toml`（由 `deploy/config.example.toml` 改名，全注释）+ `config.schema.json` + `README.txt`；`WITH_BINARIES=1` 额外含 `server`（Windows 为 `server.exe`）。**`job` 不打进发布包**，需要时用源码构建（`just build` 后用 `./target/debug/job`）。
 
-- 两种模式共有：`config.toml`（全注释配置模板，解压即可用，取消注释即覆盖内置默认值）、`config.schema.json`（配置的 JSON Schema，字段含义 / 默认值 / 取值范围）、`README.txt`（使用说明）；
-- 仅 `WITH_BINARIES=1` 额外包含：`server`（Windows 为 `server.exe`）。`job` 命令行工具不打进发布包，需要时用源码构建（`just build` 后用 `./target/debug/job`）。
-- 启动方式有两种：`./server`（不带参数，使用内置默认值：`0.0.0.0:8080` + `sqlite://exam.db` + standalone），或 `./server config.toml`（加载指定配置文件；包内 `config.toml` 全注释，取消注释即生效）。
-
-完整包的前置工具链（macOS 上交叉编译用 zig 作链接器，仅 `WITH_BINARIES=1` 需要）：
-
+完整包需要交叉编译工具链（仅 `WITH_BINARIES=1` 需要）：
 ```bash
 brew install zig
 cargo install cargo-zigbuild
-rustup target add \
-  x86_64-unknown-linux-musl \
-  aarch64-unknown-linux-musl \
-  aarch64-apple-darwin \
-  x86_64-pc-windows-gnullvm \
-  aarch64-pc-windows-gnullvm
+rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
+  aarch64-apple-darwin x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
 ```
 
-Homebrew 不可用或下载失败时，也可直接从 <https://ziglang.org/download/> 取对应平台的官方压缩包，解压后把 `zig` 放入 `PATH`；`rustup target add` 下载慢时可加 `RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static` 使用镜像。
+脚本固定三阶段：先生成配置产物（`just schema`，已最新则跳过），再逐目标编译 `server`（仅完整模式），最后统一打包并打印汇总表。完整模式下缺工具链的目标仍产出配置包，但整体退出码非 0。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），无 tag 时用 workspace 版本；`dist/` 已 gitignore。
 
-用法：
+## 运维
 
-```bash
-just dist                                        # 默认：配置包
-WITH_BINARIES=1 just dist                        # 完整包（编译 server）
-./scripts/package.sh aarch64-unknown-linux-musl  # 只打某个目标（也可传平台标识，如 linux-arm64）
-```
+`server` 在线时进程内调度器每 60 秒自动完成「状态推进 → 超时结算 → 判分兜底」，正常不需要手工介入。启动检查、`job` 子命令何时用、健康检查字段、`score_failed` 等故障处理、多副本与 cron 兜底，见 [`docs/运维手册.md`](docs/运维手册.md)。
 
-脚本固定三阶段执行：先生成配置产物（`just schema`，已是最新则跳过），再逐目标编译 `server`（仅 `WITH_BINARIES=1`），最后统一打包并打印汇总表；`WITH_BINARIES=1` 时缺 zig / cargo-zigbuild / 对应 rust target 的目标仍会产出配置包，但整体退出码非 0。完整包编译前会确保 `web/dist` 存在（缺失时才在 `web/` 下执行 `bun run build`）。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），仓库无 tag 时用 workspace 版本。
+## 文档
 
-配置模板与 schema：仓库内 `deploy/config.example.toml` 为全注释模板（入库，避免与本地 `deploy/config.dev.toml` 混淆），与 `deploy/config.schema.json` 一起由 `just schema` 从 `AppConfig` 的 schema 生成（已是最新则跳过）；打包时改名为包内的 `config.toml`（解压即可用）。模板所有配置项默认被注释、取消注释即覆盖内置默认值，首行 `#:schema config.schema.json` 供编辑器关联 schema 做补全与校验。
-
-完整包中二进制的平台差异：
-
-- Linux 为 musl 静态链接，单文件拷过去即可运行，不依赖系统 glibc；
-- Windows 为 gnullvm（LLVM/MinGW 工具链），UCRT 由 Windows 10 及以上系统自带，目标机无需安装 VC++ 运行库；
-- macOS 为原生动态链接，需在对应架构的 macOS 上运行（arm64 包不能在 Intel 机器上跑）。
-
-`dist/` 已在 `.gitignore` 中，不纳入版本库。Docker 镜像构建不受打包模式影响，仍只产出单架构镜像（构建机架构），多架构发布暂只覆盖上表产物。
-
-## 运行配置
-
-```bash
-# 开发：构建后使用 deploy/config.dev.toml 启动
-just run
-# 不传配置时使用内置默认值（standalone + SQLite，库文件为当前目录 exam.db）
-./target/debug/server
-# 也可传入自定义 TOML 配置路径
-./target/debug/server config.toml
-```
-
-配置优先级：内置默认值 < TOML 文件（启动时的第一个命令行参数）。不再从环境变量读取配置。
-
-`deploy/` 下的 `config*.toml` 为本地环境配置，不纳入版本库。
-
-配置 `[redis] url` 后，管理端会话与后台任务锁会存入 Redis；Redis 库号可用 URL 路径（`redis://host:6379/3`）或 `[redis] database` 指定，显式字段优先。拓扑按 scheme 区分：`redis://`（单机/主从直连）、`redis-sentinel://`（Sentinel 主从高可用）、`redis-cluster://`（分片，仅支持 database 0）。未配置时使用进程内内存 Store。
-
-日志默认以文本行输出到 stdout；设置 `[log] format = "json"` 可切换为单行 JSON。日志级别由 `RUST_LOG` 控制，未设置时为 `info`（其中 sqlx 为 `warn`）。
-
-首次部署默认没有管理员账号：打开页面会进入 `#/init` 初始化向导，设置账号与密码后直接进入后台；此后该路由自动跳转到后台首页。
-
-系统名称、默认及格线、多选判分策略、查分开关与切屏提醒阈值由后台「系统设置」页维护，存储在数据库中。
-
-改动配置结构后使用 `just build`，会先生成 `deploy/config.schema.json` 再构建；直接 `cargo build` 不会同步 schema。
+| 文件 | 说明 |
+| --- | --- |
+| [`docs/设计说明.md`](docs/设计说明.md) | 当前实现的设计说明：模块划分、运行模式、数据模型、状态机、抽题、判分、后台任务、接口分区 |
+| [`docs/运维手册.md`](docs/运维手册.md) | 部署与运维：启动检查、job 子命令、健康检查、故障处理 |
+| `deploy/config.schema.json` | 配置 JSON Schema（字段含义、默认值、取值范围），由 `just schema` 生成 |
 
 ## 目录结构
 
 ```
 potato/
-├── crates/
-│   ├── api/           # axum 应用（server / job 入口、router、state、middleware、handler）
-│   ├── core/          # 纯业务逻辑：scoring / sampling / rules / notice / error
-│   ├── entity/        # sea-orm 数据模型
-│   ├── db/            # 连接、仓储实现、方言分支
-│   ├── migration/     # sea-orm-migration
-│   ├── jobs/          # ticker、租约锁、两阶段结算
-│   ├── queue/         # 进程内异步判分队列
-│   ├── store/         # Store trait + memory / redis
-│   └── types/         # DTO + 响应信封
-├── web/
-│   ├── src/admin/     # 管理端（考试管理、题库、试卷、系统设置）
-│   ├── src/exam/      # 考生端 H5
-│   └── src/shared/    # API client、类型、会话、样式
-├── deploy/
-└── docs/
+├── crates/           # Rust workspace，bin 为 crates/api/src/bin 下的 server / job / gen_schema
+│   ├── api/          # axum 应用：router / state / middleware / handler
+│   ├── core/         # 纯业务逻辑：sampling（抽题）/ scoring（判分）/ rules / notice / error
+│   ├── entity/       # sea-orm 实体与数据列枚举
+│   ├── db/           # 连接、RunMode 校验、各表仓储
+│   ├── migration/    # sea-query 建表与索引
+│   ├── jobs/ queue/  # 周期调度器与租约锁；进程内判分队列
+│   ├── store/        # Store trait + MemoryStore / RedisStore
+│   └── types/        # 公共 DTO 与响应信封
+├── web/              # src/admin（管理端）、src/exam（考生端 H5）、src/shared（API/类型/会话）；dist/ 不入库
+├── deploy/           # config.example.toml / config.schema.json / docker-compose.yml；本地 config*.toml 不入库
+├── scripts/          # package.sh（多平台打包）
+└── docs/             # 设计说明、运维手册
 ```
-
-依赖方向：`api → core → db`；`jobs`、`queue` 复用 `core`；`core` 不引入 ORM，判分与抽题可脱离数据库单测。
-
-数据库迁移统一由 `crates/migration` 的 sea-query 定义执行（`Migrator::up` 启动时自动建表），仓库内不再维护手写 SQL 副本。
-
-前端用 Vite + React + TypeScript，管理端组件基于 antd；源码在 `web/src/`，构建产物 `web/dist/`（不入库，用 `just web-build` 生成）由后端 `rust-embed` 打包进二进制。管理端按路由懒加载，antd 不进入考生端 H5 首包。
