@@ -5,7 +5,6 @@ use axum::Json;
 use serde::Deserialize;
 use potato_core::sampling::{preview_paper, validate_paper, QuestionType};
 use potato_db::repos;
-use potato_entity::paper;
 
 use crate::dto::{IdDto, PageQuery, PaperRequest};
 use crate::error::{into_json, ApiResult};
@@ -17,12 +16,19 @@ pub async fn list_papers(
     State(state): State<AppState>,
     _admin: Admin,
     Query(query): Query<PageQuery>,
-) -> ApiResult<potato_types::Page<paper::Model>> {
+) -> ApiResult<potato_types::Page<repos::paper::PaperWithParts>> {
     let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
     let (items, total) = repos::paper::list(&state.db, query.page, query.page_size).await?;
     let page = repos::clamp_page(page, total, page_size);
+    // 列表项需带组卷条目，前端据此展示组成与总分。
+    let mut papers: Vec<repos::paper::PaperWithParts> = Vec::with_capacity(items.len());
+    for p in items {
+        if let Some(full) = repos::paper::find_with_parts(&state.db, p.id).await? {
+            papers.push(full);
+        }
+    }
     Ok(Json(potato_types::ok(potato_types::Page::new(
-        items,
+        papers,
         total,
         page,
         page_size,

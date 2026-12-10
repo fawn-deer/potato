@@ -612,6 +612,8 @@ pub struct ExamSessionDto {
     pub status: SheetStatusDto,
     /// 已保存的逐题作答，键为题目对外标识。
     pub answers: std::collections::HashMap<String, serde_json::Value>,
+    /// 切屏次数。
+    pub switches: i64,
 }
 
 /// 考生端入场响应。
@@ -623,6 +625,8 @@ pub struct EntryDto {
     pub session_name: String,
     /// 考试时长，单位分钟。
     pub duration_minutes: i64,
+    /// 及格线，单位分。
+    pub pass_score: f64,
     /// 动态生成的须知条目。
     pub notices: Vec<String>,
     /// 考试当前状态。

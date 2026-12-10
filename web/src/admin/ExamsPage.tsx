@@ -22,6 +22,20 @@ function parseTime(v?: string) {
   return d.isValid() ? d : null;
 }
 
+/** 列表行：后端 ExamDto 增加 candidate_count / notice / has_password / multi_score_strategy。 */
+type ExamRow = ExamDTO & {
+  roster_count?: number;
+  has_password?: boolean;
+  multi_score_strategy?: string;
+};
+
+/** 多选判分策略选项；空字符串表示跟随全局设置。 */
+const MULTI_OPTIONS = [
+  { value: '', label: '跟随全局设置' },
+  { value: 'no_partial', label: '少选、错选均不得分' },
+  { value: 'partial', label: '少选得半分，错选不得分' },
+];
+
 export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }: {
   page: number; size: number; kw: string;
   onStateChange: (v: { page: number; size: number; kw: string }) => void;
@@ -30,7 +44,7 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
   const [data, setData] = useState<PageType<ExamDTO> | null>(null);
   const [stats, setStats] = useState<{ people: number; submitted: number; pending: number; pass_rate: number | null } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [modal, setModal] = useState<{ kind: 'form' | 'preview' | 'qr' | 'roster'; exam?: ExamDTO } | null>(null);
+  const [modal, setModal] = useState<{ kind: 'form' | 'preview' | 'qr' | 'roster'; exam?: ExamRow } | null>(null);
   const [papers, setPapers] = useState<PaperDTO[]>([]);
   const [settings, setSettings] = useState<{ multi: string; allowQuery: boolean; pass: number }>({ multi: 'no_partial', allowQuery: true, pass: 60 });
 
@@ -51,28 +65,28 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
 
   const act = (fn: Promise<any>, msg: string) => fn.then(() => { toast(msg); reload(); }).catch((e: any) => toast(e.message || '操作失败'));
 
-  const columns: TableColumnsType<ExamDTO> = [
+  const columns: TableColumnsType<ExamRow> = [
     {
       title: '考试名称', dataIndex: 'name', width: 220,
       render: (v: string) => <b>{v}</b>,
     },
-    { title: '场次', width: 130, render: (_: unknown, e: ExamDTO) => sessionOf(e) },
+    { title: '场次', width: 130, render: (_: unknown, e: ExamRow) => sessionOf(e) },
     {
       title: '进入时间', width: 200,
-      render: (_: unknown, e: ExamDTO) => (
+      render: (_: unknown, e: ExamRow) => (
         <span className="mono">{dateOnly(e.earliest || e.earliest_enter_at)} ~ {(e.latest || e.latest_enter_at || '').slice(11, 16)}</span>
       ),
     },
-    { title: '时长', width: 90, render: (_: unknown, e: ExamDTO) => `${e.duration ?? e.duration_minutes} 分钟` },
-    { title: '名单', width: 70, render: (_: unknown, e: ExamDTO) => <span className="mono">{e.candidate_count ?? '—'}</span> },
-    { title: '已交卷', width: 80, render: (_: unknown, e: ExamDTO) => <span className="mono">{e.submitted_count ?? '—'}</span> },
+    { title: '时长', width: 90, render: (_: unknown, e: ExamRow) => `${e.duration ?? e.duration_minutes} 分钟` },
+    { title: '名单', width: 70, render: (_: unknown, e: ExamRow) => <span className="mono">{e.candidate_count ?? e.roster_count ?? '—'}</span> },
+    { title: '已交卷', width: 80, render: (_: unknown, e: ExamRow) => <span className="mono">{e.submitted_count ?? '—'}</span> },
     {
       title: '状态', width: 95,
-      render: (_: unknown, e: ExamDTO) => <Pill tone={statusTone(e.status)}>{statusLabel(e.status)}</Pill>,
+      render: (_: unknown, e: ExamRow) => <Pill tone={statusTone(e.status)}>{statusLabel(e.status)}</Pill>,
     },
     {
       title: '操作', width: 340, fixed: 'right',
-      render: (_: unknown, e: ExamDTO) => {
+      render: (_: unknown, e: ExamRow) => {
         const st = statusCodeOf(e.status);
         return (
           <Space size={0} wrap>
@@ -125,7 +139,7 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
       </div>
       <div className="panel">
         <div className="panel-head"><b>考试列表</b><span className="muted" style={{ fontSize: 12.5 }}>按开始时间倒序</span></div>
-        <Table<ExamDTO>
+        <Table<ExamRow>
           rowKey={r => String(r.id)}
           size="middle"
           loading={loading && !data}
@@ -157,7 +171,7 @@ function sessionOf(e: ExamDTO): string { return e.session_name || e.session || '
 
 /** 考试表单：补充须知 + 自动须知只读预览（随时长/及格线/关联试卷实时重算） */
 function ExamForm({ exam, papers, settings, onClose, onSaved }: {
-  exam?: ExamDTO; papers: PaperDTO[]; settings: { multi: string; allowQuery: boolean; pass: number };
+  exam?: ExamRow; papers: PaperDTO[]; settings: { multi: string; allowQuery: boolean; pass: number };
   onClose: () => void; onSaved: () => void;
 }) {
   const locked = !!exam && statusCodeOf(exam.status) !== 0;
@@ -168,8 +182,10 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
   const [latest, setLatest] = useState(exam?.latest || exam?.latest_enter_at || '');
   const [duration, setDuration] = useState(exam?.duration ?? exam?.duration_minutes ?? 30);
   const [pass, setPass] = useState(exam?.pass ?? ((exam?.pass_score_x100 ?? settings.pass * 100) / 100));
-  const [password, setPassword] = useState(exam?.password ?? exam?.unified_password ?? 'exam2026');
-  const [notice, setNotice] = useState(exam?.notice || '');
+  const hasPassword = !!exam?.has_password;
+  const [password, setPassword] = useState(exam ? (hasPassword ? '' : 'exam2026') : 'exam2026');
+  const [notice, setNotice] = useState(exam?.notice ?? '');
+  const [multiStrategy, setMultiStrategy] = useState(exam?.multi_score_strategy ?? '');
   const [err, setErr] = useState('');
   const [noticeItems, setNoticeItems] = useState<string[]>([]);
 
@@ -216,9 +232,11 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
     const start = parseTime(earliest), end = parseTime(latest);
     if (!start || !end || !start.isBefore(end)) { setErr('最晚进入时间必须晚于最早进入时间'); return; }
     const body = {
-      name, session, paper_id: locked ? (exam?.paper_id ?? exam?.paperId) : paperId,
+      name, session_name: session,
+      paper_id: Number(locked ? (exam?.paper_id ?? exam?.paperId) : paperId),
       earliest_enter_at: start.format(TIME_FMT), latest_enter_at: end.format(TIME_FMT), duration_minutes: Number(duration),
-      pass_score_x100: Math.round(Number(pass) * 100), unified_password: password, notice,
+      pass_score_x100: Math.round(Number(pass) * 100), unified_password: password.trim() || undefined, notice,
+      multi_score_strategy: multiStrategy,
     };
     const req = exam ? adminApi.updateExam(exam.id, body) : adminApi.createExam(body);
     req.run().then(() => { toast(exam ? '考试已更新' : '考试已创建，请导入名单后发布'); onSaved(); })
@@ -271,8 +289,15 @@ function ExamForm({ exam, papers, settings, onClose, onSaved }: {
             </Form.Item>
           </Col>
           <Col span={12}>
-            <Form.Item label="本场统一密码" required>
-              <Input value={password} onChange={e => setPassword(e.target.value)} />
+            <Form.Item label="本场统一密码" required={!exam || !hasPassword}
+              extra={hasPassword ? '已设置口令，留空表示不重置' : undefined}>
+              <Input value={password} onChange={e => setPassword(e.target.value)}
+                placeholder={hasPassword ? '留空不重置' : '默认 exam2026'} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="本场多选策略" extra="空表示跟随全局设置；全站默认在「系统设置」中调整">
+              <Select value={multiStrategy} onChange={setMultiStrategy} options={MULTI_OPTIONS} />
             </Form.Item>
           </Col>
           <Col span={12}>
@@ -374,6 +399,13 @@ function QRModal({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) {
   );
 }
 
+/** 名单导入/复制结果文案：后端返回 { inserted, skipped: [{line,reason}] }。 */
+function rosterResultText(d: any): string | null {
+  if (!d || typeof d !== 'object' || d.inserted == null) return null;
+  const skipped = Array.isArray(d.skipped) ? d.skipped.length : Number(d.skipped || 0);
+  return `新增 ${d.inserted} 人，跳过 ${skipped} 人`;
+}
+
 /** 名单弹窗：手动添加 / Excel 导入 / 复制历史名单 / 移除 / 补考 / 跳阅卷 */
 function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose: () => void; onGotoGrading: () => void }) {
   const [list, setList] = useState<CandidateDTO[]>([]);
@@ -384,7 +416,7 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
   }, [exam.id, reloadKey]);
   const refresh = () => setReloadKey(k => k + 1);
   const act = (p: Promise<any>, msg: string, closeModal = true) => p.then((d: any) => {
-    toast(typeof d === 'object' && d ? (d.imported != null ? `导入完成：新增 ${d.imported} 人，跳过重复 ${d.skipped} 人` : msg) : msg);
+    toast(rosterResultText(d) ?? msg);
     if (closeModal) setModal(null);
     refresh();
   }).catch((e: any) => toast(e.message || '操作失败'));
@@ -538,7 +570,7 @@ function CopyPicker({ exam, onClose, onCopied }: { exam: ExamDTO; onClose: () =>
       title: '操作', width: 120,
       render: (_: unknown, x: CopyableExamDTO) => (
         <Button type="link" size="small" onClick={() => adminApi.copyCandidates(exam.id, { source_exam_id: x.id, from_exam_id: x.id }).run()
-          .then((d: any) => { onClose(); onCopied(`已从 ${x.session_name} 复制 ${d.imported} 人${d.skipped ? `，跳过重复 ${d.skipped} 人` : ''}`); })
+          .then((d: any) => { onClose(); onCopied(`已从 ${x.session_name} 复制：${rosterResultText(d) ?? '完成'}`); })
           .catch((e: any) => toast(e.message || '复制失败'))}>复制这批人</Button>
       ),
     },

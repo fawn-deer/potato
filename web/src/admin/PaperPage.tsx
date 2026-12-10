@@ -182,9 +182,13 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
   function save() {
     if (!name.trim()) { setErr('试卷名称必填'); return; }
     const body = { name, parts, shuffle_questions: shuffleQ, shuffle_options: shuffleO };
-    const req = paper ? adminApi.updatePaper(paper.id, body) : adminApi.createPaper(body);
     setSaving(true);
-    req.run()
+    // 新建接口只接收名称与总分并忽略 parts，因此新建后需再调用一次更新接口写入条目。
+    const req: Promise<unknown> = paper
+      ? adminApi.updatePaper(paper.id, body).run()
+      : adminApi.createPaper(body).run()
+        .then((d: any) => adminApi.updatePaper(d.id, body).run());
+    req
       .then(() => { toast(paper ? '试卷已更新' : '试卷已创建'); onSaved(); })
       .catch((e: any) => setErr(e.message || '校验未通过，无法保存'))
       .finally(() => setSaving(false));

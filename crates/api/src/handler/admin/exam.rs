@@ -5,6 +5,7 @@ use axum::Json;
 use serde::Deserialize;
 use potato_core::AppError;
 use potato_db::repos;
+use potato_entity::answer_sheet;
 use potato_entity::exam;
 use potato_entity::exam_candidate;
 
@@ -53,21 +54,7 @@ pub async fn list_exams(
             .filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS)
             .count() as u64;
         let pending = repos::sheet::grading_summary(&state.db, e.id).await?.pending;
-        dtos.push(ExamDto {
-            id: e.id,
-            public_id: e.public_id,
-            name: e.name,
-            session_name: e.session_name,
-            paper_id: e.paper_id,
-            earliest_enter_at: e.earliest_enter_at,
-            latest_enter_at: e.latest_enter_at,
-            duration_minutes: e.duration_minutes,
-            pass_score_x100: e.pass_score_x100,
-            status: crate::dto::ExamStatusDto::from_code(e.status.code()),
-            roster_count: roster,
-            submitted_count: submitted,
-            pending_count: pending,
-        });
+        dtos.push(exam_dto(e, roster, submitted, pending));
     }
     Ok(Json(potato_types::ok(potato_types::Page::new(
         dtos,
@@ -98,14 +85,45 @@ pub struct ExamDto {
     pub duration_minutes: i64,
     /// 及格线，单位百分之一分。
     pub pass_score_x100: i64,
+    /// 补充须知，每行一条。
+    pub notice: Option<String>,
+    /// 是否已设置本场统一口令。
+    pub has_password: bool,
+    /// 本场多选判分策略，空表示跟随全局。
+    pub multi_score_strategy: Option<String>,
     /// 考试状态。
     pub status: crate::dto::ExamStatusDto,
+    /// 名单人数。
+    pub candidate_count: u64,
     /// 名单人数。
     pub roster_count: u64,
     /// 已交卷数。
     pub submitted_count: u64,
     /// 待阅卷数。
     pub pending_count: u64,
+}
+
+/// 由考试实体与统计值构造列表行。
+fn exam_dto(e: exam::Model, roster: u64, submitted: u64, pending: u64) -> ExamDto {
+    ExamDto {
+        id: e.id,
+        public_id: e.public_id,
+        name: e.name,
+        session_name: e.session_name,
+        paper_id: e.paper_id,
+        earliest_enter_at: e.earliest_enter_at,
+        latest_enter_at: e.latest_enter_at,
+        duration_minutes: e.duration_minutes,
+        pass_score_x100: e.pass_score_x100,
+        notice: e.notice,
+        has_password: !e.unified_password_hash.is_empty(),
+        multi_score_strategy: e.multi_score_strategy.map(|s| s.as_str().to_owned()),
+        status: crate::dto::ExamStatusDto::from_code(e.status.code()),
+        candidate_count: roster,
+        roster_count: roster,
+        submitted_count: submitted,
+        pending_count: pending,
+    }
 }
 
 /// 新建考试。
@@ -138,11 +156,68 @@ pub async fn get_exam(
     State(state): State<AppState>,
     _admin: Admin,
     Path(id): Path<i32>,
-) -> ApiResult<exam::Model> {
+) -> ApiResult<ExamDto> {
     let exam = repos::exam::find_by_id(&state.db, id)
         .await?
         .ok_or_else(|| AppError::NotFound("考试不存在".into()))?;
-    into_json(exam)
+    let roster = repos::exam::count_candidates(&state.db, id).await?;
+    let submitted = repos::sheet::list_by_exam(&state.db, id)
+        .await?
+        .iter()
+        .filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS)
+        .count() as u64;
+    let pending = repos::sheet::grading_summary(&state.db, id).await?.pending;
+    into_json(exam_dto(exam, roster, submitted, pending))
+}
+
+/// 全站考试统计卡片：参试人数、已交卷、待阅卷、及格率。
+pub async fn exam_stats(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<serde_json::Value> {
+    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    let db_error = |e: sea_orm::DbErr| AppError::Internal(format!("考试统计失败: {e}"));
+    let people = exam_candidate::Entity::find()
+        .count(&state.db)
+        .await
+        .map_err(db_error)?;
+    let submitted = answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::Status.is_in([
+            repos::sheet::SHEET_SUBMITTED,
+            repos::sheet::SHEET_PENDING,
+            repos::sheet::SHEET_GRADED,
+            repos::sheet::SHEET_FAILED,
+        ]))
+        .count(&state.db)
+        .await
+        .map_err(db_error)?;
+    let pending = answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_PENDING))
+        .count(&state.db)
+        .await
+        .map_err(db_error)?;
+    let graded = answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_GRADED))
+        .count(&state.db)
+        .await
+        .map_err(db_error)?;
+    let passed = answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_GRADED))
+        .filter(answer_sheet::Column::IsPass.eq(1))
+        .count(&state.db)
+        .await
+        .map_err(db_error)?;
+    let pass_rate = if graded == 0 {
+        None
+    } else {
+        Some(passed as f64 / graded as f64 * 100.0)
+    };
+    into_json(serde_json::json!({
+        "people": people,
+        "submitted": submitted,
+        "pending": pending,
+        "pass_rate": pass_rate,
+    }))
 }
 
 /// 更新考试。
@@ -293,13 +368,34 @@ pub async fn exam_preview(
     into_json(potato_core::sampling::preview_paper(&frozen))
 }
 
-/// 名单列表。
+/// 名单列表，附答卷状态。
 pub async fn list_candidates(
     State(state): State<AppState>,
     _admin: Admin,
     Path(id): Path<i32>,
-) -> ApiResult<Vec<exam_candidate::Model>> {
-    into_json(repos::exam::list_candidates(&state.db, id).await?)
+) -> ApiResult<Vec<serde_json::Value>> {
+    let candidates = repos::exam::list_candidates(&state.db, id).await?;
+    let mut rows = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let sheet = repos::sheet::find_sheet(&state.db, id, candidate.id).await?;
+        let mut row = serde_json::to_value(&candidate)
+            .map_err(|e| AppError::Internal(format!("名单序列化失败: {e}")))?;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert(
+                "has_sheet".to_owned(),
+                serde_json::Value::Bool(sheet.is_some()),
+            );
+            obj.insert(
+                "sheet_status".to_owned(),
+                match &sheet {
+                    Some(s) => serde_json::Value::String(s.status.as_str().to_owned()),
+                    None => serde_json::Value::Null,
+                },
+            );
+        }
+        rows.push(row);
+    }
+    into_json(rows)
 }
 
 /// 手工添加名单。
@@ -519,7 +615,16 @@ pub async fn grade_by_question(
     into_json(serde_json::json!({ "graded": count }))
 }
 
-/// 答卷详情。
+/// 逐题作答原值：可 JSON 解析时输出解析值，否则原字符串。
+fn answer_json(answer: Option<&str>) -> serde_json::Value {
+    match answer.map(str::trim).filter(|s| !s.is_empty()) {
+        None => serde_json::Value::String(String::new()),
+        Some(raw) => serde_json::from_str::<serde_json::Value>(raw)
+            .unwrap_or_else(|_| serde_json::Value::String(raw.to_owned())),
+    }
+}
+
+/// 答卷详情（扁平结构，供管理端答卷与批阅弹窗使用）。
 pub async fn sheet_detail(
     State(state): State<AppState>,
     _admin: Admin,
@@ -532,10 +637,55 @@ pub async fn sheet_detail(
         .await?
         .ok_or_else(|| AppError::NotFound("答卷不存在".into()))?;
     let items = repos::sheet::items_of(&state.db, sheet.id).await?;
+    let switches = repos::sheet::switch_count(&state.db, sheet.id).await?;
+    let duration_seconds = match sheet.submit_at.as_deref() {
+        Some(submit_at) => {
+            let started = repos::parse_rfc3339(&sheet.started_at)?;
+            let submitted = repos::parse_rfc3339(submit_at)?;
+            (submitted - started).num_seconds()
+        }
+        None => 0,
+    };
+    let rows: Vec<serde_json::Value> = items
+        .iter()
+        .map(|item| {
+            let snap: serde_json::Value =
+                serde_json::from_str(&item.question_snapshot).unwrap_or_default();
+            let qtype = snap.get("qtype").and_then(|v| v.as_str()).unwrap_or("");
+            let is_subjective = qtype == "essay" || qtype == "subjective";
+            let full_score =
+                snap.get("score_x100").and_then(|v| v.as_i64()).unwrap_or(0) as f64 / 100.0;
+            let got = item.score_x100.map(|v| v as f64 / 100.0);
+            serde_json::json!({
+                "item_public_id": item.public_id.clone(),
+                "qid": item.question_id,
+                "type": qtype,
+                "qtype": qtype,
+                "stem": snap.get("stem").and_then(|v| v.as_str()).unwrap_or(""),
+                "score": full_score,
+                "answer": answer_json(item.answer.as_deref()),
+                "objective_score": if is_subjective { None } else { got },
+                "subjective_score": if is_subjective { got } else { None },
+                "comment": item.comment.clone(),
+                "is_correct": item.is_correct.map(|v| v != 0).unwrap_or(false),
+                "options": snap.get("options").cloned().unwrap_or_else(|| serde_json::Value::Array(Vec::new())),
+            })
+        })
+        .collect();
     into_json(serde_json::json!({
-        "sheet": sheet,
-        "candidate": candidate,
-        "items": items,
+        "account": candidate.account,
+        "name": candidate.name,
+        "objective_score": sheet.objective_score_x100 as f64 / 100.0,
+        "subjective_score": sheet.subjective_score_x100 as f64 / 100.0,
+        "total_score": sheet.total_score_x100 as f64 / 100.0,
+        "status": sheet.status.as_str(),
+        "submit_at": sheet.submit_at.clone(),
+        "duration_seconds": duration_seconds,
+        "submit_type": sheet.submit_type.map(|t| t.as_str()),
+        "switches": switches,
+        "public_id": sheet.public_id.clone(),
+        "score_error": sheet.score_error.clone(),
+        "items": rows,
     }))
 }
 

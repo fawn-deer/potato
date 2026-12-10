@@ -453,6 +453,12 @@ pub async fn retake(db: &DatabaseConnection, exam_id: i32, candidate_id: i32) ->
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingPersonRow {
+    /// 考生姓名。
+    pub name: String,
+    /// 考生账号。
+    pub account: String,
+    /// 切屏次数。
+    pub switches: i64,
     /// 答卷数据。
     pub sheet: answer_sheet::Model,
     /// 考生数据。
@@ -496,6 +502,9 @@ pub async fn grading_by_person(
         }
         let switches = switch_count(db, s.id).await?;
         rows.push(GradingPersonRow {
+            name: c.name.clone(),
+            account: c.account.clone(),
+            switches,
             is_pass: s.is_pass.map(|v| v != 0),
             objective_score: s.objective_score_x100 as f64 / 100.0,
             subjective_score: s.subjective_score_x100 as f64 / 100.0,
@@ -584,6 +593,45 @@ pub struct GradingQuestionGroup {
     pub score_x100: i64,
     /// 未评分份数。
     pub ungraded_count: usize,
+    /// 待阅份数，与 ungraded_count 相同。
+    pub pending_count: usize,
+    /// 本题满分，单位分。
+    pub full_score: f64,
+    /// 待阅的逐份作答。
+    pub items: Vec<GradingQuestionItem>,
+}
+
+/// 按题视图中的单份作答。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GradingQuestionItem {
+    /// 考生账号。
+    pub account: String,
+    /// 考生姓名。
+    pub name: String,
+    /// 作答文本，选项类作答以「、」连接。
+    pub answer: String,
+    /// 作答项对外标识，26 位 ULID。
+    pub item_public_id: String,
+}
+
+/// 逐题作答转展示文本：数组以「、」连接，字符串原样，空作答返回空串。
+fn answer_text(answer: Option<&str>) -> String {
+    let Some(raw) = answer.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(serde_json::Value::Array(values)) => values
+            .iter()
+            .map(|v| match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("、"),
+        Ok(serde_json::Value::String(s)) => s,
+        Ok(other) => other.to_string(),
+        Err(_) => raw.to_owned(),
+    }
 }
 
 pub async fn grading_by_question(
@@ -600,6 +648,10 @@ pub async fn grading_by_question(
     let mut groups: std::collections::HashMap<String, GradingQuestionGroup> =
         std::collections::HashMap::new();
     for s in sheets {
+        let candidate = exam_candidate::Entity::find_by_id(s.candidate_id)
+            .one(db)
+            .await
+            .map_err(map_err)?;
         for item in items_of(db, s.id).await? {
             if item.score_x100.is_some() {
                 continue;
@@ -621,8 +673,20 @@ pub async fn grading_by_question(
                 qtype,
                 score_x100: score,
                 ungraded_count: 0,
+                pending_count: 0,
+                full_score: score as f64 / 100.0,
+                items: Vec::new(),
             });
             group.ungraded_count += 1;
+            group.pending_count = group.ungraded_count;
+            if let Some(c) = &candidate {
+                group.items.push(GradingQuestionItem {
+                    account: c.account.clone(),
+                    name: c.name.clone(),
+                    answer: answer_text(item.answer.as_deref()),
+                    item_public_id: item.public_id.clone(),
+                });
+            }
         }
     }
     let mut rows: Vec<_> = groups.into_values().collect();
@@ -796,6 +860,20 @@ pub async fn result_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<Re
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ResultRow {
+    /// 考生姓名。
+    pub name: String,
+    /// 考生账号。
+    pub account: String,
+    /// 切屏次数。
+    pub switches: i64,
+    /// 答卷对外标识，26 位 ULID。
+    pub public_id: String,
+    /// 答卷状态。
+    pub status: SheetStatus,
+    /// 交卷时间，RFC3339 字符串。
+    pub submit_at: Option<String>,
+    /// 判分错误说明。
+    pub score_error: Option<String>,
     /// 答卷数据。
     pub sheet: answer_sheet::Model,
     /// 考生数据。
@@ -841,6 +919,13 @@ pub async fn results(
         }
         let switches = switch_count(db, s.id).await?;
         rows.push(ResultRow {
+            name: c.name.clone(),
+            account: c.account.clone(),
+            switches,
+            public_id: s.public_id.clone(),
+            status: s.status,
+            submit_at: s.submit_at.clone(),
+            score_error: s.score_error.clone(),
             is_pass: s.is_pass.map(|v| v != 0),
             objective_score: s.objective_score_x100 as f64 / 100.0,
             subjective_score: s.subjective_score_x100 as f64 / 100.0,

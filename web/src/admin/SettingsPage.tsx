@@ -52,7 +52,14 @@ export function SettingsPage() {
       })
       .catch((e: any) => toast(e.message || '加载配置失败'));
     adminApi.admins().run().then(setAdmins).catch(() => {});
-    adminApi.auditLogs().run().then(d => setLogs(Array.isArray(d) ? d : [])).catch(() => {});
+    adminApi.auditLogs().run()
+      .then(rows => setLogs((Array.isArray(rows) ? rows : []).map(l => ({
+        at: l.at ?? '',
+        operator: l.operator,
+        action: l.action,
+        target: l.target ?? undefined,
+      }))))
+      .catch(() => {});
   }, [reloadKey]);
 
   const patch = (p: Partial<SettingsDTO>) => setEditing(cur => ({ ...cur, ...p }));
@@ -79,8 +86,17 @@ export function SettingsPage() {
   const toggleStatus = (a: AdminDTO) => runAction(adminApi.updateAdmin(a.id, { status: a.status ? 0 : 1 }).run(),
     a.status ? '已停用' : '已启用');
 
-  const resetPassword = (a: AdminDTO) => runAction(adminApi.updateAdmin(a.id, { action: 'reset' }).run(),
-    '密码已重置', (d: any) => { setResetAdmin(a); setTempPwd(d?.temp_password || 'ExTmp#2026'); });
+  /** 重置密码走专用接口，临时密码由后端生成，仅在该响应中返回一次。 */
+  const resetPassword = (a: AdminDTO) => adminApi.resetAdminPassword(a.id).run()
+    .then((d: any) => {
+      const pwd = d?.temp_password;
+      if (!pwd) { toast('重置失败：未返回临时密码'); return; }
+      toast('密码已重置');
+      setResetAdmin(a);
+      setTempPwd(pwd);
+      refresh();
+    })
+    .catch((e: any) => toast(e.message || '重置失败'));
 
   const adminColumns: TableColumnsType<AdminDTO> = [
     {

@@ -71,6 +71,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/papers/{id}/check", post(admin_paper::check_paper))
         .route("/papers/{id}/preview", post(admin_paper::preview_paper_paper))
         .route("/exams", get(admin_exam::list_exams).post(admin_exam::create_exam))
+        .route("/exams/stats", get(admin_exam::exam_stats))
         .route(
             "/exams/{id}",
             get(admin_exam::get_exam)
@@ -129,6 +130,10 @@ pub fn app_router(state: AppState) -> Router {
             get(admin_general::list_admins).post(admin_general::create_admin),
         )
         .route("/admins/{id}", put(admin_general::update_admin))
+        .route(
+            "/admins/{id}/reset-password",
+            post(admin_general::reset_admin_password),
+        )
         .route("/audit-logs", get(admin_general::audit_logs))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

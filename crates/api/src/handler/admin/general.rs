@@ -2,15 +2,18 @@
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use serde::Deserialize;
 use potato_core::{AppError, AppResult};
 use potato_db::repos;
-use potato_entity::enums::{AuditAction, Difficulty, QuestionType};
+use potato_entity::admin_user;
+use potato_entity::audit_log;
+use potato_entity::enums::{AuditAction, Difficulty, QuestionType, RecordStatus};
 use potato_entity::question_bank;
+use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+use serde::Deserialize;
 
 use crate::dto::{
-    AdminLoginRequest, AdminRequest, BankRequest, IdDto, InitStatusDto, PageQuery, QuestionImportDto,
-    QuestionImportRowDto, SessionDto, SettingsDto, SettingsRequest,
+    AdminLoginRequest, AdminRequest, AdminStatusDto, BankRequest, IdDto, InitStatusDto, PageQuery,
+    QuestionImportDto, QuestionImportRowDto, SessionDto, SettingsDto, SettingsRequest,
 };
 use crate::error::{into_json, ApiResult};
 use crate::middleware::Admin;
@@ -465,29 +468,32 @@ pub async fn question_template(
 pub async fn list_admins(
     State(state): State<AppState>,
     _admin: Admin,
-) -> ApiResult<Vec<AdminDto>> {
+) -> ApiResult<Vec<AdminListDto>> {
     let admins = repos::admin::list_admins(&state.db).await?;
     into_json(
         admins
             .into_iter()
-            .map(|a| AdminDto {
+            .map(|a| AdminListDto {
                 id: a.id,
                 username: a.username,
-                status: crate::dto::AdminStatusDto::from(a.status.code()),
+                status: AdminStatusDto::from(a.status.code()),
+                created_at: a.created_at,
             })
             .collect(),
     )
 }
 
-/// 管理员响应。
+/// 管理员列表行。
 #[derive(Debug, serde::Serialize)]
-pub struct AdminDto {
+pub struct AdminListDto {
     /// 自增 ID。
     pub id: i32,
     /// 登录账号。
     pub username: String,
     /// 启用状态。
-    pub status: crate::dto::AdminStatusDto,
+    pub status: AdminStatusDto,
+    /// 创建时间，RFC3339 字符串。
+    pub created_at: String,
 }
 
 /// 新建管理员。
@@ -501,19 +507,88 @@ pub async fn create_admin(
     into_json(IdDto { id: a.id })
 }
 
-/// 更新管理员（启用 / 停用 / 重置密码）。
+/// 管理员更新请求：只更新请求体中出现的字段，缺省字段保持原值。
+#[derive(Debug, Deserialize)]
+pub struct AdminUpdateRequest {
+    /// 登录账号；缺省或空串表示不修改。
+    #[serde(default)]
+    pub username: Option<String>,
+    /// 明文口令；缺省或空串表示不重置。
+    #[serde(default)]
+    pub password: Option<String>,
+    /// 启用状态，1 启用 / 0 停用；缺省表示不修改。
+    #[serde(default)]
+    pub status: Option<AdminStatusDto>,
+}
+
+/// 更新管理员（启用 / 停用 / 改账号 / 重置密码），按请求体字段逐项更新。
 pub async fn update_admin(
     State(state): State<AppState>,
     _admin: Admin,
     Path(id): Path<i32>,
-    Json(body): Json<AdminRequest>,
+    Json(body): Json<AdminUpdateRequest>,
 ) -> ApiResult<IdDto> {
     let hash = match body.password.as_deref().filter(|s| !s.is_empty()) {
         Some(pw) => Some(hash_password(pw)?),
         None => None,
     };
-    let a = repos::admin::update_admin(&state.db, id, Some(potato_entity::enums::RecordStatus::from_code(body.status.code())), hash.as_deref()).await?;
+    let status = body.status.map(|s| RecordStatus::from_code(s.code()));
+    let a = repos::admin::update_admin(&state.db, id, status, hash.as_deref()).await?;
+    let a = match body
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(name) if name != a.username => {
+            if let Some(existing) = repos::admin::get_admin_by_username(&state.db, name).await? {
+                if existing.id != a.id {
+                    return Err(AppError::Conflict(format!("用户名已存在: {name}")).into());
+                }
+            }
+            let mut active: admin_user::ActiveModel = a.into();
+            active.username = Set(name.to_owned());
+            active.update(&state.db).await.map_err(db_error)?
+        }
+        _ => a,
+    };
     into_json(IdDto { id: a.id })
+}
+
+/// 重置管理员口令：生成一次性临时口令并返回，仅本次响应可见。
+pub async fn reset_admin_password(
+    State(state): State<AppState>,
+    admin: Admin,
+    Path(id): Path<i32>,
+) -> ApiResult<serde_json::Value> {
+    let target = repos::admin::get_admin_by_id(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("管理员 {id} 不存在")))?;
+    let temp_password = gen_temp_password();
+    let hash = hash_password(&temp_password)?;
+    repos::admin::update_admin(&state.db, id, None, Some(&hash)).await?;
+    let _ = repos::admin::insert_audit(
+        &state.db,
+        &admin.0.username,
+        AuditAction::Other,
+        Some(&format!("admin:{}", target.username)),
+        Some("重置管理员口令"),
+        None,
+    )
+    .await;
+    into_json(serde_json::json!({ "temp_password": temp_password }))
+}
+
+/// 生成临时口令：`Ex` 前缀 + 8 位无歧义大写字母数字（ULID 的 Crockford 字母表，无 I/L/O/U）。
+fn gen_temp_password() -> String {
+    let raw = ulid();
+    let tail: String = raw.chars().skip(raw.len().saturating_sub(8)).collect();
+    format!("Ex{tail}")
+}
+
+/// 把 sea-orm 错误转换为内部错误。
+fn db_error(e: sea_orm::DbErr) -> crate::error::ApiError {
+    crate::error::ApiError::from(AppError::Internal(format!("数据库错误: {e}")))
 }
 
 /// 读取系统设置。
@@ -570,21 +645,33 @@ pub struct AuditQuery {
     pub page_size: u64,
 }
 
-/// 操作日志列表。
+/// 操作日志响应：沿用实体字段，并补 `at` 别名（等同 `created_at`）供前端直接展示。
+#[derive(Debug, serde::Serialize)]
+pub struct AuditLogDto {
+    /// 原始日志行。
+    #[serde(flatten)]
+    pub log: audit_log::Model,
+    /// 操作时间别名。
+    pub at: String,
+}
+
+/// 操作日志列表：按时间倒序返回最近 50 条（前端按数组渲染）。
 pub async fn audit_logs(
     State(state): State<AppState>,
     _admin: Admin,
     Query(query): Query<AuditQuery>,
-) -> ApiResult<potato_types::Page<potato_entity::audit_log::Model>> {
-    let (page, page_size, _) = repos::pagination(query.page, query.page_size, 10, &[10, 20, 50]);
-    let (items, total) = repos::admin::list_audit(&state.db, query.page, query.page_size).await?;
-    let page = repos::clamp_page(page, total, page_size);
-    Ok(Json(potato_types::ok(potato_types::Page::new(
-        items,
-        total,
-        page,
-        page_size,
-    ))))
+) -> ApiResult<Vec<AuditLogDto>> {
+    let (_, page_size, _) = repos::pagination(query.page, query.page_size, 50, &[50]);
+    let (items, _total) = repos::admin::list_audit(&state.db, 1, page_size).await?;
+    into_json(
+        items
+            .into_iter()
+            .map(|log| AuditLogDto {
+                at: log.created_at.clone(),
+                log,
+            })
+            .collect(),
+    )
 }
 
 /// 题库列表中的单行占位；保留以备扩展。

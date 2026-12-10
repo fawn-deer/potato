@@ -52,6 +52,7 @@ pub async fn entry(
         exam_name: exam.name,
         session_name: exam.session_name,
         duration_minutes: exam.duration_minutes,
+        pass_score: exam.pass_score_x100 as f64 / 100.0,
         notices: build_notice_items(&input),
         status: crate::dto::ExamStatusDto::from_code(exam.status.code()),
     })
@@ -142,6 +143,7 @@ pub async fn session(
     let started = repos::parse_rfc3339(&sheet.started_at)?;
     let left = remaining_seconds(exam.duration_minutes, &started, &now());
     let items = repos::sheet::items_of(&state.db, sheet.id).await?;
+    let switches = repos::sheet::switch_count(&state.db, sheet.id).await?;
     let mut answers = std::collections::HashMap::new();
     for item in items {
         if let Some(answer) = item.answer {
@@ -156,6 +158,7 @@ pub async fn session(
         remaining_seconds: left,
         status: crate::dto::SheetStatusDto::parse(sheet.status.as_str()),
         answers,
+        switches,
     })
 }
 
