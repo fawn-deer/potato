@@ -1,9 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// 后端用 rust-embed 打包 web/dist；资源走相对路径，兼容管理端根路径与 H5 的 /e/{ULID}。
+// 后端用 rust-embed 打包 web/dist；资源使用根路径，确保 /e/{ULID} 页面也能正确加载 /assets。
 export default defineConfig({
-  base: './',
+  base: '/',
   plugins: [react()],
   build: {
     outDir: 'dist',
