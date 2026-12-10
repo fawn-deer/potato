@@ -35,5 +35,5 @@ image.workspace = true
 fs2.workspace = true
 
 [dev-dependencies]
-reqwest = { version = "0.12", features = ["json", "multipart", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
 tokio.workspace = true
