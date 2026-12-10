@@ -81,7 +81,7 @@ cd deploy
 docker compose -f docker-compose.yml -f docker-compose.pg.yml up -d --build
 ```
 
-- `db`（postgres:16-alpine）与 `redis`（redis:7-alpine）**只在叠加时启动**；数据在命名卷 `pgdata` / `redisdata`，该形态下不再挂载宿主 `./data`。
+- `db`（postgres:19.0-alpine）与 `redis`（redis:8.12.2-alpine）**只在叠加时启动**；数据在命名卷 `pgdata` / `redisdata`，该形态下不再挂载宿主 `./data`。
 - `app` 改用挂载的 `deploy/config.docker.toml`：`postgres://potato:potato@db:5432/potato` + `redis://redis:6379/0`。**上线前必须修改数据库密码，并把 `public_base_url` 改成实际访问地址**（改密码时同步修改 DSN）。
 - 两种形态的 compose 都带 `restart: unless-stopped` 与 `/readyz` 健康检查。
 

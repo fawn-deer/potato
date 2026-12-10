@@ -4,7 +4,7 @@
 # 产物镜像只含 server + job 两个静态二进制与一份默认配置（SQLite，库在 /app/data）。
 
 # ---------- 阶段 1：前端（bun + Vite）----------
-FROM oven/bun:1.3 AS web-builder
+FROM oven/bun:1.4.5 AS web-builder
 WORKDIR /web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -12,10 +12,12 @@ COPY web/ .
 RUN bun run build
 
 # ---------- 阶段 2：后端（Rust 静态链接 musl）----------
-FROM rust:1.100-alpine AS rust-builder
+FROM rust:1.100.1-alpine AS rust-builder
 WORKDIR /build
 
 # Alpine 原生 musl 工具链 + OpenSSL（argon2/sqlx 所需）
+# 注：rust:1.100.1-alpine 基于 Alpine 3.24，宿主 target 已是 x86_64-unknown-linux-musl；
+# 保留 rustup target add（幂等，已存在则跳过）与 --target 写法，构建命令无需改动。
 RUN apk add --no-cache musl-dev build-base openssl-dev openssl pkgconfig \
     && rustup target add x86_64-unknown-linux-musl
 
@@ -50,18 +52,18 @@ RUN touch crates/*/src/lib.rs crates/api/src/bin/*.rs \
          -p potato-api --bin server --bin job
 
 # ---------- 阶段 3：运行镜像 ----------
-FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata \
-    && addgroup -S potato && adduser -S potato -G potato \
-    && mkdir -p /app/data && chown -R potato:potato /app/data
-WORKDIR /app
-
-COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/server ./server
-COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/job ./job
-
-# 默认运行配置：SQLite 落在可写的数据卷 /app/data 下，显式绝对路径避免随工作目录漂移。
+# 不装 ca-certificates / tzdata：运行时没有任何出站 HTTPS 请求，日志与业务时间统一使用 UTC
+#（仓库内无 Local::now / TZ 依赖）。若将来引入 webhook、邮件、对象存储等出站调用，
+# 需要把 ca-certificates 补回来。
+FROM alpine:3.25.0
+# 一层完成：非 root 用户、可写数据目录、默认运行配置。
+# SQLite 落在数据卷 /app/data 下，显式绝对路径避免随工作目录漂移；
 # 使用 PostgreSQL + Redis 时由 compose 把 deploy/config.docker.toml 挂到 /app/config.toml。
-RUN cat > /app/config.toml <<'EOF'
+RUN addgroup -S potato \
+    && adduser -S -G potato potato \
+    && mkdir -p /app/data \
+    && chown potato:potato /app/data \
+    && cat > /app/config.toml <<'EOF'
 [server]
 listen = "0.0.0.0:8080"
 
@@ -72,8 +74,12 @@ create_if_missing = true
 [log]
 format = "text"
 EOF
+WORKDIR /app
 
-# 先创建并授权数据目录，再切到非 root 用户；VOLUME 指向它，保证默认库可持久化。
+COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/server ./server
+COPY --from=rust-builder /build/target/x86_64-unknown-linux-musl/release/job ./job
+
+# 数据目录已在上面的 RUN 里创建并授权，VOLUME 指向它，保证默认库可持久化。
 VOLUME ["/app/data"]
 EXPOSE 8080
 
