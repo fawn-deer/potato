@@ -1,10 +1,42 @@
+# ---------- 构建与打包产物 ----------
 /target
-/.agents
-.DS_Store
+/dist/
+/build/
+/out/
+*.tar.gz
+*.tgz
+*.zip
+
+# ---------- 前端 ----------
+# web/dist 不入库，发布/首次构建前用 `just web-build` 生成
+web/dist/
 node_modules/
+.vite/
+web/.vite/
+*.tsbuildinfo
+coverage/
+web/coverage/
+.eslintcache
+.stylelintcache
+# bun 旧版二进制锁文件；bun.lock（文本格式）必须保留跟踪
+bun.lockb
+*.local
+
+# ---------- 运行态与本地数据 ----------
 *.db
 *.db-shm
 *.db-wal
-deploy/config*.toml
-/data-dev
 *.db.lock
+/data/
+/data-dev
+*.log
+.DS_Store
+
+# ---------- 本地配置与私密文件 ----------
+deploy/config*.toml
+.env
+.env.*
+!.env.example
+
+# ---------- 代理/本地记录 ----------
+/.agents

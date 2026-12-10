@@ -7,7 +7,7 @@ default: build
 schema:
     cargo run --quiet -p potato-api --bin gen_schema
 
-[doc("生成 schema 后构建整个 workspace")]
+[doc("生成 schema 后构建整个 workspace（需已存在 web/dist，先执行 just web-build）")]
 build: schema
     cargo build --workspace
 
@@ -27,9 +27,12 @@ fmt:
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
 
-[doc("构建前端产物（web/dist）")]
+[doc("构建前端产物（web/dist，需要 bun）")]
 web-build:
     cd web && bun run build
+
+[doc("构建前端产物后编译后端（发布/首次构建用）")]
+release: web-build build
 
 [doc("删除 Rust 构建产物（target/）")]
 clean:
