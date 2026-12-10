@@ -54,7 +54,7 @@ Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建
 
 - 两种模式共有：`config.toml`（全注释配置模板，解压即可用，取消注释即覆盖内置默认值）、`config.schema.json`（配置的 JSON Schema，字段含义 / 默认值 / 取值范围）、`README.txt`（使用说明）；
 - 仅 `WITH_BINARIES=1` 额外包含：`server`（Windows 为 `server.exe`）。`job` 命令行工具不打进发布包，需要时用源码构建（`just build` 后用 `./target/debug/job`）。
-- 启动方式为 `./server config.toml`：`server` 不带参数时使用内置默认值，不会自动读取同目录的 `config.toml`。
+- 启动方式有两种：`./server`（不带参数，使用内置默认值：`0.0.0.0:8080` + `sqlite://exam.db` + standalone），或 `./server config.toml`（加载指定配置文件；包内 `config.toml` 全注释，取消注释即生效）。
 
 完整包的前置工具链（macOS 上交叉编译用 zig 作链接器，仅 `WITH_BINARIES=1` 需要）：
 

@@ -164,14 +164,16 @@ potato ${VERSION} / ${platform} —— 配置包（不含可执行文件）
 - README.txt            本说明
 
 ## 使用步骤
-1. 按需取消注释并修改 config.toml（[server] listen、[database] dsn、[redis] url 等），
-   不做任何修改时全部使用内置默认值
+1. 按需取消注释并修改 config.toml（[server] listen、[database] dsn、[redis] url 等）；
+   config.toml 全部配置项默认被注释，取消注释即覆盖内置默认值
 2. 用编辑器关联 config.schema.json（首行 #:schema config.schema.json）获得补全与校验；
    该路径为相对路径，换目录时请把 schema 一起带上
 3. 本包未包含可执行文件：需要运行服务时，从对应平台的完整发布包获取 server
    （WITH_BINARIES=1 just dist 生成的同名包），或用 Docker 镜像部署
-4. 完整包的启动方式是 ./server config.toml（Windows 为 server.exe config.toml）：
-   server 不带参数时使用内置默认值，不会自动读取同目录的 config.toml
+4. 完整包的两种启动方式（Windows 为 server.exe）：
+   方式一（默认配置，开箱即用）：./server
+   方式二（使用包内配置模板）：./server config.toml
+   方式一使用内置默认值：listen 0.0.0.0:8080、sqlite://exam.db、standalone、无 Redis、日志 text
 
 ## 常用命令
 - 本包不含 job 命令行工具，如需数据库迁移 / 超时结算 / 批量判分，
@@ -181,7 +183,7 @@ potato ${VERSION} / ${platform} —— 配置包（不含可执行文件）
 ## 说明
 - 配置只来自 TOML 文件（启动时的第一个命令行参数），不读取环境变量（日志级别 RUST_LOG 除外）
 - 配置文件不存在或缺少字段时使用内置默认值
-- 数据默认落在启动目录下的 data/exam.db（由 [database] dsn 决定），备份该文件即可
+- 数据默认落在当前目录的 exam.db（默认 sqlite://exam.db，首次启动自动创建），备份该文件即可
 EOF
 }
 
@@ -198,12 +200,15 @@ potato ${VERSION} / ${platform}
 - README.txt            本说明
 
 ## 使用步骤
-1. 按需取消注释并修改 config.toml（[server] listen 默认 0.0.0.0:8080、[database] dsn 等）；
-   不做任何修改时全部使用内置默认值
-2. ./server config.toml                       # Windows：server.exe config.toml
-   注意：server 不带参数时使用内置默认值，不会自动读取同目录的 config.toml
-3. 浏览器访问 http://<本机地址>:8080 ；首次启动自动建表，打开页面进入 #/init 初始化向导
-4. 可选：用编辑器关联 config.schema.json（首行 #:schema config.schema.json）获得补全与校验
+1. 方式一（默认配置，开箱即用）：
+     ./server
+2. 方式二（使用包内配置模板）：
+     ./server config.toml                     # Windows：server.exe config.toml
+   config.toml 全部配置项默认被注释，取消注释即覆盖内置默认值
+3. 方式一使用内置默认值：listen 0.0.0.0:8080、sqlite://exam.db、create_if_missing、
+   standalone、无 Redis、日志 text
+4. 浏览器访问 http://<本机地址>:8080 ；首次启动自动建表，打开页面进入 #/init 初始化向导
+5. 可选：用编辑器关联 config.schema.json（首行 #:schema config.schema.json）获得补全与校验
 
 ## 常用命令
 - 本包不含 job 命令行工具，如需数据库迁移 / 超时结算 / 批量判分，
@@ -213,7 +218,7 @@ potato ${VERSION} / ${platform}
 ## 说明
 - 配置只来自 TOML 文件（启动时的第一个命令行参数），不读取环境变量（日志级别 RUST_LOG 除外）
 - 配置文件不存在或缺少字段时使用内置默认值
-- 数据默认落在启动目录下的 data/exam.db（由 [database] dsn 决定），备份该文件即可
+- 数据默认落在当前目录的 exam.db（默认 sqlite://exam.db，首次启动自动创建），备份该文件即可
 - 二进制形态：Linux musl 静态链接；macOS 原生动态链接（需对应架构）；Windows gnullvm
 EOF
 }
