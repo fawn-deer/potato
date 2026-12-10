@@ -133,14 +133,18 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     loadPaper(false);
   }
 
-  function saveProgress(over: { marked?: Record<string, boolean>; idx?: number } = {}) {
+  /**
+   * 写本地续答快照。作答后立刻保存时必须显式传 `answers`：setAnswers 是异步的，
+   * 直接读闭包里的 answers 会落后一题。
+   */
+  function saveProgress(over: { marked?: Record<string, boolean>; idx?: number; answers?: Record<string, string[] | string> } = {}) {
     setExamLocal({
       examUlid: ulid,
       attemptId: session?.attempt_id || session?.answer_sheet_public_id || '',
       account,
       marked: over.marked ?? marked,
       idx: over.idx ?? idx,
-      answers,
+      answers: over.answers ?? answers,
     });
   }
 
@@ -154,7 +158,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   function answer(q: ExamPaperQuestion, value: string[] | string) {
     const next = { ...answers, [q.item_public_id]: value };
     setAnswers(next);
-    saveProgress();
+    saveProgress({ answers: next });
     examApi.answer(q.item_public_id, value).run().catch((e: any) => {
       if (e.code === 40102) toast('该账号已在其他设备登录，请重新扫码');
     });
@@ -167,7 +171,8 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     examApi.submit().run().then(() => {
       const local = getExamLocal();
       const attemptId = session?.attempt_id || session?.answer_sheet_public_id || local?.attemptId || '';
-      setExamLocal({ examUlid: ulid, attemptId, account, ...(local || {}) });
+      // 显式字段必须在展开之后：否则旧的 attemptId/account 会覆盖新值。
+      setExamLocal({ ...(local || {}), examUlid: ulid, attemptId, account });
       let tries = 0;
       const poll = () => {
         examApi.result().run().then(r => {

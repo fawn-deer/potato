@@ -8,15 +8,13 @@ import { CopyOutlined, DownloadOutlined, PlusOutlined, UploadOutlined } from '@a
 import dayjs from 'dayjs';
 import { adminApi, downloadBlob } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
-import { statusLabel, statusTone } from '../shared/types';
+import { DIFF_LABEL, statusLabel, statusTone, TYPE_LABEL } from '../shared/types';
 import { fmtScore, fmtDateTime, fmtTimeRange } from '../shared/format';
 import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
 
 /** 答卷详情弹窗按需加载：复用阅卷页组件，同时避免把阅卷页打进管理端首屏包。 */
 const SheetDetailModal = lazy(() => import('./GradingPage').then(m => ({ default: m.SheetDetailModal })));
 
-const TYPE_LABEL: Record<string, string> = { radio: '单选题', multiple: '多选题', judge: '判断题', essay: '主观题' };
-const DIFF_LABEL: Record<string, string> = { easy: '简单', medium: '中等', hard: '困难' };
 /** 提交给后端的时间格式：带时区偏移的 RFC3339，保留本地墙上时间。 */
 const TIME_FMT = 'YYYY-MM-DDTHH:mm:ssZ';
 
@@ -368,6 +366,33 @@ function ExamPreview({ exam, onClose }: { exam: ExamDTO; onClose: () => void }) 
   );
 }
 
+/**
+ * 复制文本到剪贴板。Clipboard API 返回 Promise，必须 await，否则 rejection
+ * 不会被外层 try/catch 捕获而误报成功；不可用（非安全上下文 / 无权限 / 旧浏览器）时
+ * 降级到 document.execCommand('copy')。
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* 权限被拒或非安全上下文：走降级 */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch { return false; }
+}
+
 function QRModal({ exam, onClose }: { exam: ExamRow; onClose: () => void }) {
   const [info, setInfo] = useState<any>(null);
   useEffect(() => { adminApi.qrcode(exam.id).run().then(setInfo).catch(() => {}); }, [exam.id]);
@@ -377,8 +402,10 @@ function QRModal({ exam, onClose }: { exam: ExamRow; onClose: () => void }) {
   const fullUrl = exam.qr_url || (ulid ? `${location.origin}/e/${ulid}` : '');
   const copyLink = () => {
     if (!fullUrl) { toast('暂无可用链接'); return; }
-    try { navigator.clipboard?.writeText(fullUrl); } catch { /* ignore */ }
-    toast(draft ? `已复制考试链接（发布后生效）：${fullUrl}` : `已复制考试链接：${fullUrl}`);
+    copyText(fullUrl).then(ok => {
+      if (!ok) { toast('复制失败，请手动选择链接'); return; }
+      toast(draft ? `已复制考试链接（发布后生效）：${fullUrl}` : `已复制考试链接：${fullUrl}`);
+    });
   };
   const hasPassword = exam.has_password ?? Boolean(exam.password ?? exam.unified_password);
   const cells = Array.from({ length: 289 }, (_, i) => {

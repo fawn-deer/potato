@@ -1,10 +1,7 @@
 import type { ReactNode } from 'react';
 import { Card as AntCard, Empty as AntEmpty, Modal as AntModal, Pagination, Statistic, Tag } from 'antd';
 
-export { confirmDialog, toast } from './notify';
-
-/** 兼容旧导出：提示改由 antd message 承担，不再需要宿主节点。 */
-export function ToastHost() { return null; }
+export { toast } from './notify';
 
 export function Modal({ title, subtitle, children, footer, onClose, wide }: {
   title: string; subtitle?: string; children: ReactNode; footer?: ReactNode;
@@ -23,10 +20,6 @@ export function Modal({ title, subtitle, children, footer, onClose, wide }: {
       {children}
     </AntModal>
   );
-}
-
-export function Field({ label, children, full }: { label: string; children: ReactNode; full?: boolean }) {
-  return <div className={'field' + (full ? ' full' : '')}><label>{label}</label>{children}</div>;
 }
 
 const PILL_COLOR: Record<'gray' | 'ok' | 'warn' | 'bad' | 'info', string> = {

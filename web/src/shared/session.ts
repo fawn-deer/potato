@@ -51,5 +51,3 @@ export function setExamLocal(v: ExamLocal): void {
 export function clearExamLocal(): void {
   try { sessionStorage.removeItem(CAND_LOCAL_KEY); } catch { /* ignore */ }
 }
-
-export const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i;

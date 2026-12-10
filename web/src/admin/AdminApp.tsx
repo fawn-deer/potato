@@ -26,7 +26,7 @@ export function AdminApp() {
   const [username, setUser] = useState('');
   const [page, setPage] = useState<AdminPage>('exam');
   // 子视图状态：从考试列表进入阅卷/成绩，需要保持列表页码
-  const [subView, setSubView] = useState<{ kind: 'grading' | 'result'; exam: ExamDTO; backPage: number } | null>(null);
+  const [subView, setSubView] = useState<{ kind: 'grading' | 'result'; exam: ExamDTO } | null>(null);
   const [listState, setListState] = useState<{ page: number; size: number; kw: string }>({ page: 1, size: 10, kw: '' });
 
   useEffect(() => {
@@ -122,8 +122,8 @@ export function AdminApp() {
               <ExamsPage
                 page={listState.page} size={listState.size} kw={listState.kw}
                 onStateChange={setListState}
-                onGrading={(exam) => setSubView({ kind: 'grading', exam, backPage: listState.page })}
-                onResult={(exam) => setSubView({ kind: 'result', exam, backPage: listState.page })}
+                onGrading={(exam) => setSubView({ kind: 'grading', exam })}
+                onResult={(exam) => setSubView({ kind: 'result', exam })}
               />
             )
           )}

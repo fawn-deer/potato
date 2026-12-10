@@ -13,16 +13,7 @@ export function fmtDuration(sec: number): string {
   if (m < 60) return m + ' 分钟' + (r ? ' ' + r + ' 秒' : '');
   return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分' + (r ? ' ' + r + ' 秒' : '');
 }
-export function pad(n: number): string { return n < 10 ? '0' + n : '' + n; }
-export function localInput(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-export function nowStr(d = new Date()): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-export function esc(s: unknown): string {
-  return String(s == null ? '' : s);
-}
+function pad(n: number): string { return n < 10 ? '0' + n : '' + n; }
 export function safeName(s: string): string { return s.replace(/[\\/:*?"<>|]/g, ''); }
 /** 解析后端 RFC3339 时间字符串；空值或非法时间返回 null。 */
 function parseDate(s?: string | null): Date | null {
@@ -45,11 +36,6 @@ export function fmtDateTime(s?: string, opts?: { withSeconds?: boolean }): strin
   if (!d) return '—';
   return `${ymd(d)} ${opts?.withSeconds ? hms(d) : hm(d)}`;
 }
-/** 按浏览器本地时区格式化为 `YYYY-MM-DD`；空值/非法值返回 `—`。 */
-export function fmtDate(s?: string): string {
-  const d = parseDate(s);
-  return d ? ymd(d) : '—';
-}
 /** 时间区间：同一天时右侧省略日期，跨天时两端都带日期；任一端缺失返回 `—`。 */
 export function fmtTimeRange(start?: string, end?: string): string {
   const a = parseDate(start), b = parseDate(end);
@@ -58,5 +44,3 @@ export function fmtTimeRange(start?: string, end?: string): string {
   const sameDay = a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   return sameDay ? `${left} ~ ${hm(b)}` : `${left} ~ ${ymd(b)} ${hm(b)}`;
 }
-/** 兼容旧名：`日期 + 时间` 语义，等价于 fmtDateTime（本地时区）。空值返回 `—`。 */
-export function dateOnly(s?: string): string { return fmtDateTime(s); }

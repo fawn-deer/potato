@@ -665,8 +665,6 @@ export const adminApi = {
     const env = await res.json() as ApiEnvelope<import('./types').QuestionImportDTO>;
     return assertOk(env, 'admin');
   }),
-  exportQuestions: (bankId: string | number) => wrap(() =>
-    requestBinary(`/api/admin/questions/export?bank_id=${encodeURIComponent(String(bankId))}`)),
   downloadQuestionTemplate: () => wrap(() =>
     requestBinary('/api/admin/questions/template')),
 
@@ -676,8 +674,6 @@ export const adminApi = {
   allPapers: () => wrap(() => fetchAllPages((page, page_size) =>
     request<Page<RawPaper>>('GET', '/api/admin/papers' + qs({ page, page_size }))
       .then(p => ({ ...p, items: (p.items ?? []).map(mapPaper) })))),
-  getPaper: (id: string | number) => wrap(() =>
-    request<RawPaper>('GET', `/api/admin/papers/${id}`).then(mapPaper)),
   // 新建接口只取 name + total_score_x100 并忽略 parts，条目需再调用更新接口写入。
   createPaper: (body: PaperBodyInput) => wrap(() =>
     request<{ id: number | string }>('POST', '/api/admin/papers', toPaperBody(body))),
@@ -700,7 +696,6 @@ export const adminApi = {
   exams: (params: { page?: number; page_size?: number; kw?: string }) => wrap(() =>
     request<Page<import('./types').ExamDTO>>('GET', '/api/admin/exams' + qs(params))),
   examStats: () => wrap(() => request<{ people: number; submitted: number; pending: number; pass_rate: number | null }>('GET', '/api/admin/exams/stats')),
-  getExam: (id: string | number) => wrap(() => request<import('./types').ExamDTO>('GET', `/api/admin/exams/${id}`)),
   createExam: (body: ExamBodyInput) => wrap(() => request('POST', '/api/admin/exams', toExamBody(body))),
   updateExam: (id: string | number, body: ExamBodyInput) => wrap(() => request('PUT', `/api/admin/exams/${id}`, toExamBody(body))),
   deleteExam: (id: string | number) => wrap(() => request('DELETE', `/api/admin/exams/${id}`)),
