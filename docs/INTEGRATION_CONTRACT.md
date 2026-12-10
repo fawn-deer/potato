@@ -227,7 +227,7 @@ rust_xlsxwriter 0.105.0 / qrcode 0.15.0 / image 0.25.10 / fs2 0.4.3。
 
 - Agent-CORE：`crates/core/**`（§2.1~2.5 的实现 + 单测）
 - Agent-INFRA：`crates/store/**`、`crates/jobs/**`、`crates/queue/**`（§2.6 + ticker/队列）
-- Agent-WEB：`crates/entity/**`、`crates/db/**`、`crates/migration/**`、`crates/api/**`、`migrations/**`、`deploy/**`
+- Agent-WEB：`crates/entity/**`、`crates/db/**`、`crates/migration/**`、`crates/api/**`、`deploy/**`
 - 测试 agent：`crates/*/tests/**` 或根 `tests/**`（独立文件，不覆盖实现）
 - 审查 agent：只读，产出报告到 `.agents/review-report.md`
 

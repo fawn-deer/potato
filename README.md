@@ -14,6 +14,21 @@
 | `docs/考试系统原型.html` | 单文件可交互原型（后台 + 考生端 H5） |
 | `deploy/config.schema.json` | 配置文件 JSON Schema（结构校验、字段含义与默认值），由构建自动生成 |
 
+## 构建
+
+前端产物不入库，后端通过 `rust-embed` 在编译期嵌入 `web/dist`——所以全新 clone 后直接 `cargo build` 会因目录不存在而编译失败，发布前也必须先构建前端。
+
+```bash
+# 1. 构建前端产物（需要 bun），生成 web/dist
+just web-build
+# 2. 生成 config schema 并编译后端
+just build
+```
+
+一步完成（发布 / 首次构建推荐）：`just release`，等价于 `just web-build` 后再 `just build`。本地已构建过 `web/dist` 时，日常迭代只需 `just build`。
+
+Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建前端，再拷入阶段 2 与 Rust 一起编译。
+
 ## 运行配置
 
 ```bash
@@ -53,7 +68,6 @@ potato/
 │   ├── queue/         # 进程内异步判分队列
 │   ├── store/         # Store trait + memory / redis
 │   └── types/         # DTO + 响应信封
-├── migrations/
 ├── web/
 │   ├── src/admin/     # 管理端（考试管理、题库、试卷、系统设置）
 │   ├── src/exam/      # 考生端 H5
@@ -64,4 +78,6 @@ potato/
 
 依赖方向：`api → core → db`；`jobs`、`queue` 复用 `core`；`core` 不引入 ORM，判分与抽题可脱离数据库单测。
 
-前端用 Vite + React + TypeScript，管理端组件基于 antd；源码在 `web/src/`，构建产物 `web/dist/` 由后端 `rust-embed` 打包进二进制。管理端按路由懒加载，antd 不进入考生端 H5 首包。
+数据库迁移统一由 `crates/migration` 的 sea-query 定义执行（`Migrator::up` 启动时自动建表），仓库内不再维护手写 SQL 副本。
+
+前端用 Vite + React + TypeScript，管理端组件基于 antd；源码在 `web/src/`，构建产物 `web/dist/`（不入库，用 `just web-build` 生成）由后端 `rust-embed` 打包进二进制。管理端按路由懒加载，antd 不进入考生端 H5 首包。

@@ -39,7 +39,6 @@ RUN mkdir -p crates/types/src crates/core/src crates/entity/src crates/db/src \
 
 # 拷贝真实源码与阶段 1 的前端产物
 COPY crates/ crates/
-COPY migrations/ migrations/
 COPY --from=web-builder /web/dist ./web/dist
 
 # 强制重新编译（源码变化后增量构建会识别，这里 touch 保证）

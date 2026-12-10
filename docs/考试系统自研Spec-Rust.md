@@ -83,7 +83,7 @@ exam/
 │   ├── queue/                     # 进程内异步判分队列
 │   ├── store/                     # Store trait + memory / redis
 │   └── types/                     # DTO / 信封结构
-├── migrations/
+├── migrations/                   # 已废弃（已合并到 crates/migration）
 ├── web/                           # Vite + React
 │   ├── admin/                     # 管理端（4 个一级导航）
 │   ├── exam/                      # 考生端 H5
