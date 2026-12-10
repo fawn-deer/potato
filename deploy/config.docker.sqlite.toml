@@ -1,0 +1,20 @@
+# Docker 默认形态（单容器 + SQLite）的可选运行配置。
+# 镜像内置配置已等价于此文件，只有在需要自定义 public_base_url / 监听地址时
+# 才把它挂进去，例如：
+#   docker run -p 8080:8080 -v ./data:/app/data \
+#     -v "$PWD/deploy/config.docker.sqlite.toml:/app/config.toml:ro" potato:latest
+# 或复制 docker-compose.yml 后给 app 增加同样的挂载。
+[server]
+listen = "0.0.0.0:8080"
+# 改成实际对外访问地址，二维码链接会用它
+public_base_url = "http://localhost:8080"
+
+[mode]
+mode = "standalone"
+
+[database]
+dsn = "sqlite:///app/data/exam.db"
+create_if_missing = true
+
+[log]
+format = "text"

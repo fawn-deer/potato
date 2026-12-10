@@ -59,6 +59,48 @@ Redis 支持三种拓扑：`redis://`（单机 / 主从直连）、`redis-sentin
 
 cluster 下用 SQLite 或没配 Redis 会直接拒绝启动，不降级。standalone 使用文件型 SQLite 时会对数据目录取 `exam.db.lock` 排他锁，防止同机起两个实例。`database.dsn` 留空时库文件落在 **server 可执行文件同目录**的 `exam.db`（不是启动时的工作目录），因此 `./server` 可以在任意目录启动；显式配置的相对路径仍相对当前工作目录。生产上先 `./job check-config config.toml` 静态校验配置（不连库不连 Redis），再按模式执行迁移与启动。
 
+### Docker Compose
+
+镜像 `potato:latest` 由根目录 `Dockerfile` 多阶段构建（bun 构建前端 → rust musl 静态编译 → alpine 运行），内含 `server` 与 `job`。默认使用镜像内置配置：standalone + SQLite，库文件在 `/app/data/exam.db`。
+
+默认形态只有 `app` 一个容器，不依赖数据库/Redis：
+
+```bash
+cd deploy
+docker compose up -d --build
+curl -s http://127.0.0.1:8080/readyz
+```
+
+- 访问 <http://localhost:8080>；数据落在宿主的 `deploy/data/`，可整体备份。
+- 内置配置的 `public_base_url` 为空，二维码会生成相对链接。生产环境把 `deploy/config.docker.sqlite.toml` 中的地址改成实际访问地址，再挂到 `/app/config.toml`。
+
+需要 PostgreSQL + Redis 时叠加 `docker-compose.pg.yml`（仍是 standalone，迁移由 server 启动时自动执行）：
+
+```bash
+cd deploy
+docker compose -f docker-compose.yml -f docker-compose.pg.yml up -d --build
+```
+
+- `db`（postgres:16-alpine）与 `redis`（redis:7-alpine）**只在叠加时启动**；数据在命名卷 `pgdata` / `redisdata`，该形态下不再挂载宿主 `./data`。
+- `app` 改用挂载的 `deploy/config.docker.toml`：`postgres://potato:potato@db:5432/potato` + `redis://redis:6379/0`。**上线前必须修改数据库密码，并把 `public_base_url` 改成实际访问地址**（改密码时同步修改 DSN）。
+- 两种形态的 compose 都带 `restart: unless-stopped` 与 `/readyz` 健康检查。
+
+容器内执行运维命令（`job` 与 `server` 读同一份 `/app/config.toml`）：
+
+```bash
+docker compose exec app ./job check-config /app/config.toml
+docker compose exec app ./job score /app/config.toml
+docker compose exec app wget -q -O- http://127.0.0.1:8080/readyz
+```
+
+叠加 PG 形态时，`exec` 要带同样的 `-f`：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.pg.yml exec app ./job check-config /app/config.toml
+```
+
+停止用 `docker compose down`（保留数据）；`docker compose down -v` 会连同命名卷一起删除，默认 SQLite 形态还需手动删除 `deploy/data`。
+
 ## 多平台发布
 
 ```bash
@@ -119,7 +161,7 @@ potato/
 │   ├── store/        # Store trait + MemoryStore / RedisStore
 │   └── types/        # 公共 DTO 与响应信封
 ├── web/              # src/admin（管理端）、src/exam（考生端 H5）、src/shared（API/类型/会话）；dist/ 不入库
-├── deploy/           # config.example.toml / config.schema.json / docker-compose.yml；本地 config*.toml 不入库
+├── deploy/           # config.example.toml / config.schema.json / docker-compose*.yml / config.docker*.toml；本地 config*.toml 不入库
 ├── scripts/          # package.sh（多平台打包）
 └── docs/             # 设计说明、运维手册
 ```

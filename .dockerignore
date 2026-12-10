@@ -1,0 +1,26 @@
+# 构建上下文保持最小：镜像内重新构建前端，运行数据与本地配置一律不进上下文。
+.git
+.agents
+dist
+target
+data
+deploy/data
+docs
+
+# 前端依赖与产物（镜像阶段 1 重新安装 / 构建）
+web/node_modules
+node_modules
+web/dist
+
+# 运行态数据与日志
+*.db
+*.db-shm
+*.db-wal
+*.db.lock
+*.log
+.DS_Store
+
+# 本地配置：只排除本机私有的 dev 配置，其余 deploy 文件很小，保留无妨
+deploy/config.dev.toml
+.env
+.env.*

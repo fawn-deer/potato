@@ -1,3 +1,15 @@
+# Potato 培训考试系统 —— Docker Compose
+#
+# 两种用法：
+#   默认（单容器 + SQLite，数据在 ./data）：
+#     docker compose up -d --build
+#
+#   使用 PostgreSQL + Redis（追加 override，数据在命名卷 pgdata / redisdata）：
+#     docker compose -f docker-compose.yml -f docker-compose.pg.yml up -d --build
+#
+# 两者都暴露 8080；默认形态直接使用镜像内置配置（SQLite /app/data/exam.db），
+# 数据库与会话缓存都在本容器内。PG/Redis 只在叠加 docker-compose.pg.yml 时启动。
+
 services:
   app:
     build:
@@ -8,11 +20,12 @@ services:
     restart: unless-stopped
     ports:
       - "8080:8080"
+    # 默认 SQLite：数据库文件落在 /app/data，挂到宿主 ./data 便于备份。
     volumes:
       - "./data:/app/data"
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:8080/readyz"]
       interval: 30s
       timeout: 3s
       retries: 3
-      start_period: 10s
+      start_period: 20s

@@ -36,6 +36,9 @@ bun.lockb
 deploy/config*.toml
 # 例外：全注释配置模板是文档，需要入库（由 `just config-example` 生成）
 !deploy/config.example.toml
+# 例外：Docker 形态的配置模板需要入库，供 compose 挂载
+!deploy/config.docker.toml
+!deploy/config.docker.sqlite.toml
 .env
 .env.*
 !.env.example

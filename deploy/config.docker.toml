@@ -1,0 +1,23 @@
+# Docker Compose（PostgreSQL + Redis 形态）使用的运行配置。
+# 用法：docker compose -f docker-compose.yml -f docker-compose.pg.yml up -d --build
+# 生产环境请务必修改数据库密码与 public_base_url。
+[server]
+listen = "0.0.0.0:8080"
+# public_base_url 按实际访问地址填写，二维码链接会用它
+public_base_url = "http://localhost:8080"
+
+[mode]
+mode = "standalone"
+
+[database]
+dsn = "postgres://potato:potato@db:5432/potato"
+create_if_missing = true
+
+[redis]
+url = "redis://redis:6379/0"
+
+[security]
+session_admin_ttl_hours = 8
+
+[log]
+format = "text"

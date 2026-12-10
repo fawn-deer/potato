@@ -1,0 +1,56 @@
+# PostgreSQL + Redis 叠加文件（override），配合默认 compose 使用：
+# 需要 Docker Compose v2.24+（使用 !override 替换 app 的挂载列表）。
+#
+#   docker compose -f docker-compose.yml -f docker-compose.pg.yml up -d --build
+#
+# 叠加后：
+#   - 启动 db（postgres:16-alpine）与 redis（redis:7-alpine），两者带健康检查；
+#   - app 改用 deploy/config.docker.toml（standalone + PostgreSQL + Redis），
+#     depends_on 两个服务健康后再启动；
+#   - app 不再挂载宿主的 ./data（volumes 用 !override 整体替换为只挂配置），
+#     数据落在命名卷 pgdata / redisdata。
+#
+# 生产环境使用前请修改 config.docker.toml 中的数据库密码与 public_base_url。
+
+services:
+  app:
+    volumes: !override
+      - "./config.docker.toml:/app/config.toml:ro"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: potato
+      POSTGRES_USER: potato
+      POSTGRES_PASSWORD: potato
+    volumes:
+      - "pgdata:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U potato -d potato"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - "redisdata:/data"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  pgdata:
+  redisdata:
