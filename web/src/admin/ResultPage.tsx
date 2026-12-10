@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Select, Space, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
-import { adminApi, downloadCsv } from '../shared/api';
+import { adminApi, downloadBlob } from '../shared/api';
 import type { ExamDTO, ResultsDTO, QuestionStatDTO, SheetDTO, ResultDTO } from '../shared/types';
 import { fmtScore, safeName } from '../shared/format';
 import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
@@ -26,18 +26,12 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
   const passLine = exam.pass ?? exam.pass_score_x100 ?? 60;
   const stats = data?.stats;
   function exportCsv() {
-    adminApi.results(exam.id, { kw, pass, page: 1, page_size: 1000 }).run().then(d => {
-      const rows = d.items.filter(s => s.total_score != null);
-      if (!rows.length) { toast('暂无可导出的成绩'); return; }
-      const lines = ['姓名,账号,场次,考试名称,客观题,主观题,总分,是否及格,交卷时间'];
-      rows.forEach(s => lines.push([
-        s.name, s.account, exam.session_name || exam.session, exam.name,
-        fmtScore(s.objective_score), fmtScore(s.subjective_score), fmtScore(s.total_score),
-        (s.total_score ?? 0) >= passLine ? '及格' : '未及格', s.submit_at,
-      ].join(',')));
-      downloadCsv(`成绩导出-${safeName(exam.session_name || exam.session || '考试')}.csv`, lines);
-      toast('已导出 ' + rows.length + ' 条成绩');
-    }).catch((e: any) => toast(e.message || '导出失败'));
+    adminApi.exportResults(exam.id).run()
+      .then(blob => {
+        downloadBlob(blob, `成绩导出-${safeName(exam.session_name || exam.session || '考试')}.csv`);
+        toast('成绩已导出');
+      })
+      .catch((e: any) => toast(e.message || '导出失败'));
   }
 
   const columns: TableColumnsType<ResultDTO> = [

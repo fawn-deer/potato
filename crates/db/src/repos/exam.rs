@@ -4,7 +4,7 @@ use potato_core::{AppError, AppResult};
 use potato_entity::enums::{ExamStatus, MultiScoreStrategy, RecordStatus};
 use potato_entity::{exam, exam_candidate};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 
@@ -25,7 +25,11 @@ pub async fn list(
     let (page, page_size, _offset) = pagination(page, page_size, 10, &[10, 20, 50]);
     let mut q = exam::Entity::find();
     if let Some(kw) = filter.kw.as_deref().filter(|s| !s.is_empty()) {
-        q = q.filter(exam::Column::Name.contains(kw));
+        q = q.filter(
+            Condition::any()
+                .add(exam::Column::Name.contains(kw))
+                .add(exam::Column::SessionName.contains(kw)),
+        );
     }
     let total = q.clone().count(db).await.map_err(map_err)?;
     let page = super::clamp_page(page, total, page_size);

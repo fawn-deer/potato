@@ -166,8 +166,8 @@ function PaperEditor({ paper, onClose, onSaved }: { paper?: PaperDTO; onClose: (
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    adminApi.banks({ page: 1, page_size: 100 }).run().then(d => setBanks(d.items)).catch(() => {});
-    adminApi.questions({ page: 1, page_size: 200 }).run().then(d => setQuestions(d.items)).catch(() => {});
+    adminApi.allBanks().run().then(setBanks).catch(() => {});
+    adminApi.allQuestions().run().then(setQuestions).catch(() => {});
   }, []);
 
   const total = partsTotal(parts);

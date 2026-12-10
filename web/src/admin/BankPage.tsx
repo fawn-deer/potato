@@ -29,7 +29,7 @@ export function BankPage() {
   const [kw, setKw] = useState('');
   const [type, setType] = useState<QuestionType | ''>('');
   const [questions, setQuestions] = useState<PageType<QuestionDTO>>({ items: [], total: 0, page: 1, page_size: 10 });
-  const [modal, setModal] = useState<{ kind: 'bank' | 'question'; id?: string } | null>(null);
+  const [modal, setModal] = useState<{ kind: 'bank' | 'question'; id?: string; question?: QuestionDTO } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const refresh = () => setReloadKey(k => k + 1);
@@ -90,7 +90,7 @@ export function BankPage() {
     {
       title: '操作', width: 120, render: (_: unknown, q: QuestionDTO) => (
         <Space size={0}>
-          <Button type="link" size="small" onClick={() => setModal({ kind: 'question', id: String(q.id) })}>编辑</Button>
+          <Button type="link" size="small" onClick={() => setModal({ kind: 'question', question: q })}>编辑</Button>
           <Popconfirm
             title="删除题目"
             description="删除后已组卷的试卷会提示题目缺失，确认删除？"
@@ -216,7 +216,7 @@ export function BankPage() {
       </Row>
 
       {modal?.kind === 'bank' && <BankForm id={modal.id} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
-      {modal?.kind === 'question' && <QuestionForm id={modal.id} bankId={String(bankId)} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
+      {modal?.kind === 'question' && <QuestionForm question={modal.question} bankId={String(bankId)} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} />}
     </>
   );
 }
@@ -227,8 +227,8 @@ function BankForm({ id, onClose, onSaved }: { id?: string; onClose: () => void; 
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!id) return;
-    adminApi.banks({ page: 1, page_size: 100 }).run().then(d => {
-      const b = d.items.find(x => String(x.id) === id);
+    adminApi.allBanks().run().then(d => {
+      const b = d.find(x => String(x.id) === id);
       if (b) form.setFieldsValue({ name: b.name, desc: b.description || b.desc || '' });
     }).catch(() => {});
   }, [id, form]);
@@ -275,31 +275,23 @@ type QuestionFormValues = {
   analysis?: string;
 };
 
-function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: string; onClose: () => void; onSaved: () => void }) {
+function QuestionForm({ question, bankId, onClose, onSaved }: { question?: QuestionDTO; bankId: string; onClose: () => void; onSaved: () => void }) {
+  const id = question ? String(question.id) : undefined;
   const [form] = Form.useForm<QuestionFormValues>();
-  const [options, setOptions] = useState<OptionDTO[]>([
-    { k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false },
-    { k: 'C', content: '', correct: false }, { k: 'D', content: '', correct: false },
-  ]);
+  const [options, setOptions] = useState<OptionDTO[]>(() => question?.options?.length
+    ? question.options.map(o => ({ ...o }))
+    : [
+      { k: 'A', content: '', correct: true }, { k: 'B', content: '', correct: false },
+      { k: 'C', content: '', correct: false }, { k: 'D', content: '', correct: false },
+    ]);
   const [banks, setBanks] = useState<BankDTO[]>([]);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const type = (Form.useWatch('type', form) ?? 'radio') as QuestionType;
 
   useEffect(() => {
-    adminApi.banks({ page: 1, page_size: 100 }).run().then(d => setBanks(d.items)).catch(() => {});
-    if (!id) return;
-    adminApi.questions({ bank_id: bankId, page: 1, page_size: 100 }).run().then(d => {
-      const q = d.items.find(x => String(x.id) === id);
-      if (q) {
-        form.setFieldsValue({
-          type: q.type, score: q.score, difficulty: q.difficulty,
-          bank: String(q.bank_id ?? q.bankId ?? bankId), stem: q.stem, analysis: q.analysis || '',
-        });
-        if (q.options?.length) setOptions(q.options.map(o => ({ ...o })));
-      }
-    }).catch(() => {});
-  }, [id, bankId, form]);
+    adminApi.allBanks().run().then(setBanks).catch(() => {});
+  }, []);
 
   function changeType(t: QuestionType) {
     if (t === 'judge') setOptions([
@@ -343,7 +335,17 @@ function QuestionForm({ id, bankId, onClose, onSaved }: { id?: string; bankId: s
       footer={<Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={saving} onClick={save}>保存</Button></Space>}>
       <Form
         form={form} layout="vertical"
-        initialValues={{ type: 'radio', score: 1, difficulty: 'easy', bank: bankId, stem: '', analysis: '' }}
+        initialValues={{
+          type: question?.type ?? 'radio',
+          score: question?.score ?? 1,
+          difficulty: question?.difficulty ?? 'easy',
+          bank: (() => {
+            const b = question?.bank_id ?? question?.bankId;
+            return b != null ? String(b) : bankId;
+          })(),
+          stem: question?.stem ?? '',
+          analysis: question?.analysis ?? '',
+        }}
         onValuesChange={changed => { if (changed.type) changeType(changed.type as QuestionType); }}
       >
         <Row gutter={12}>

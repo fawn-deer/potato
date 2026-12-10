@@ -39,11 +39,11 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
     Promise.all([
       adminApi.exams({ page, page_size: size, kw }).run(),
       adminApi.examStats().run().catch(() => null),
-      adminApi.papers({ page: 1, page_size: 100 }).run().catch(() => null),
+      adminApi.allPapers().run().catch(() => null),
       adminApi.settings().run().catch(() => null),
     ]).then(([d, s, ps, st]) => {
       setData(d); setStats(s);
-      if (ps) setPapers(ps.items);
+      if (ps) setPapers(ps);
       if (st) setSettings({ multi: st.multi_score_strategy ?? 'no_partial', allowQuery: st.allow_query ?? true, pass: (st.default_pass_score_x100 ?? 6000) / 100 });
     }).catch((e: any) => toast(e.message || '加载考试列表失败')).finally(() => setLoading(false));
   };

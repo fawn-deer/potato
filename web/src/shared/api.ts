@@ -1,4 +1,6 @@
-import type { ApiEnvelope, Page } from './types';
+import type {
+  ApiEnvelope, OptionDTO, Page, QuestionDTO, QuestionType, Difficulty,
+} from './types';
 import { clearAdminSid, clearCandSid, getAdminSid, getCandSid } from './session';
 
 export class ApiError extends Error {
@@ -146,6 +148,104 @@ export function downloadBlob(blob: Blob, filename: string): void {
 
 function wrap<T>(fn: () => Promise<T>): { run: () => Promise<T> } { return { run: fn }; }
 
+/** 后端 page_size 只接受 10/20/50，其余回落 10；按 50 逐页拉取直到 total。 */
+async function fetchAllPages<T>(fetchPage: (page: number, size: number) => Promise<Page<T>>): Promise<T[]> {
+  const size = 50;
+  const first = await fetchPage(1, size);
+  const items = [...first.items];
+  const pages = Math.max(1, Math.ceil(first.total / size));
+  for (let p = 2; p <= pages; p++) {
+    const d = await fetchPage(p, size);
+    if (!d.items.length) break;
+    items.push(...d.items);
+  }
+  return items;
+}
+
+/** 后端题目选项字段：label + is_correct，不是前端 OptionDTO 的 k/correct。 */
+interface RawQuestionOption {
+  label?: string;
+  k?: string;
+  content: string;
+  is_correct?: number | boolean;
+  correct?: number | boolean;
+  sort?: number;
+}
+
+/** 后端题目字段：分值为 score_x100，题型为 qtype。 */
+interface RawQuestion {
+  id: number | string;
+  bank_id?: number | string | null;
+  qtype?: QuestionType;
+  type?: QuestionType;
+  stem: string;
+  score_x100?: number | null;
+  score?: number | null;
+  difficulty?: Difficulty;
+  analysis?: string | null;
+  options?: RawQuestionOption[] | null;
+}
+
+/** 新建/更新题目时页面传入的字段。 */
+interface QuestionBodyInput {
+  type: QuestionType;
+  stem: string;
+  score: number | string;
+  bank_id: number | string;
+  difficulty: Difficulty;
+  analysis?: string;
+  options?: OptionDTO[];
+}
+
+/** 后端新建/更新题目请求体。 */
+interface QuestionBody {
+  bank_id: number;
+  qtype: QuestionType;
+  stem: string;
+  score_x100: number;
+  difficulty: Difficulty;
+  analysis?: string;
+  options: Array<{ label: string; content: string; is_correct: boolean; sort: number }>;
+}
+
+/** 后端题目 JSON 转前端 QuestionDTO：score_x100 → score，is_correct → correct。 */
+function mapQuestion(raw: RawQuestion): QuestionDTO {
+  const scoreX100 = raw.score_x100 ?? Number(raw.score ?? 0) * 100;
+  return {
+    id: raw.id,
+    bank_id: raw.bank_id ?? undefined,
+    type: (raw.qtype ?? raw.type ?? 'radio') as QuestionType,
+    stem: raw.stem,
+    score: Number(scoreX100) / 100,
+    difficulty: (raw.difficulty ?? 'easy') as Difficulty,
+    analysis: raw.analysis ?? undefined,
+    options: (raw.options ?? []).map((o, i) => ({
+      label: o.label ?? o.k ?? String.fromCharCode(65 + i),
+      k: o.label ?? o.k ?? String.fromCharCode(65 + i),
+      content: o.content,
+      correct: Boolean(o.is_correct ?? o.correct),
+    })),
+  };
+}
+
+/** 前端题目字段转后端请求体：score → score_x100，type → qtype。 */
+function toQuestionBody(body: QuestionBodyInput): QuestionBody {
+  return {
+    bank_id: Number(body.bank_id),
+    qtype: body.type,
+    stem: body.stem,
+    score_x100: Math.round(Number(body.score) * 100),
+    difficulty: body.difficulty,
+    analysis: body.analysis || undefined,
+    options: (body.options ?? []).map((o, i) => ({
+      label: o.label || o.k || String.fromCharCode(65 + i),
+      content: o.content,
+      is_correct: Boolean(o.correct),
+      sort: i + 1,
+    })),
+  };
+}
+
 /** 管理端接口集合。 */
 export const adminApi = {
   initStatus: () => wrap(() => request<{ initialized: boolean }>('GET', '/api/admin/init/status')),
@@ -158,16 +258,26 @@ export const adminApi = {
 
   banks: (params: { page?: number; page_size?: number }) => wrap(() =>
     request<Page<import('./types').BankDTO>>('GET', '/api/admin/banks' + qs(params))),
+  allBanks: () => wrap(() => fetchAllPages((page, page_size) =>
+    request<Page<import('./types').BankDTO>>('GET', '/api/admin/banks' + qs({ page, page_size })))),
   createBank: (body: { name: string; description?: string; desc?: string }) => wrap(() =>
     request('POST', '/api/admin/banks', { name: body.name, description: body.description ?? body.desc ?? '', desc: body.desc ?? body.description ?? '' })),
   updateBank: (id: string | number, body: { name: string; description?: string; desc?: string }) => wrap(() =>
     request('PUT', `/api/admin/banks/${id}`, { name: body.name, description: body.description ?? body.desc ?? '', desc: body.desc ?? body.description ?? '' })),
   deleteBank: (id: string | number) => wrap(() => request('DELETE', `/api/admin/banks/${id}`)),
 
-  questions: (params: { bank_id?: string | number; type?: string; kw?: string; page?: number; page_size?: number }) => wrap(() =>
-    request<Page<import('./types').QuestionDTO>>('GET', '/api/admin/questions' + qs(params))),
-  createQuestion: (body: unknown) => wrap(() => request('POST', '/api/admin/questions', body)),
-  updateQuestion: (id: string | number, body: unknown) => wrap(() => request('PUT', `/api/admin/questions/${id}`, body)),
+  questions: (params: { bank_id?: string | number; type?: string; kw?: string; page?: number; page_size?: number }) => wrap(() => {
+    // 后端题目筛选参数名为 qtype，发 type 会被忽略并返回全量。
+    const { type, ...rest } = params;
+    return request<Page<RawQuestion>>('GET', '/api/admin/questions' + qs({ ...rest, qtype: type }))
+      .then(p => ({ ...p, items: (p.items ?? []).map(mapQuestion) }));
+  }),
+  allQuestions: (params?: { bank_id?: string | number; type?: string; kw?: string }) => wrap(() =>
+    fetchAllPages((page, page_size) => adminApi.questions({ ...params, page, page_size }).run())),
+  createQuestion: (body: QuestionBodyInput) => wrap(() =>
+    request('POST', '/api/admin/questions', toQuestionBody(body))),
+  updateQuestion: (id: string | number, body: QuestionBodyInput) => wrap(() =>
+    request('PUT', `/api/admin/questions/${id}`, toQuestionBody(body))),
   deleteQuestion: (id: string | number) => wrap(() => request('DELETE', `/api/admin/questions/${id}`)),
   importQuestions: (bankId: string | number, file: File) => wrap(async () => {
     const sid = getAdminSid();
@@ -188,6 +298,8 @@ export const adminApi = {
 
   papers: (params: { page?: number; page_size?: number }) => wrap(() =>
     request<Page<import('./types').PaperDTO>>('GET', '/api/admin/papers' + qs(params))),
+  allPapers: () => wrap(() => fetchAllPages((page, page_size) =>
+    request<Page<import('./types').PaperDTO>>('GET', '/api/admin/papers' + qs({ page, page_size })))),
   getPaper: (id: string | number) => wrap(() => request<import('./types').PaperDTO>('GET', `/api/admin/papers/${id}`)),
   createPaper: (body: unknown) => wrap(() => request('POST', '/api/admin/papers', body)),
   updatePaper: (id: string | number, body: unknown) => wrap(() => request('PUT', `/api/admin/papers/${id}`, body)),
@@ -255,6 +367,8 @@ export const adminApi = {
     request<NonNullable<import('./types').ResultsDTO['stats']>>('GET', `/api/admin/exams/${examId}/results/stats`)),
   questionStats: (examId: string | number) => wrap(() =>
     request<import('./types').QuestionStatDTO[]>('GET', `/api/admin/exams/${examId}/results/question-stats`)),
+  exportResults: (examId: string | number) => wrap(() =>
+    requestBinary(`/api/admin/exams/${examId}/results/export`)),
   rescore: (publicId: string) => wrap(() => request('POST', `/api/admin/sheets/${publicId}/rescore`)),
 
   settings: () => wrap(() => request<import('./types').SettingsDTO>('GET', '/api/admin/settings')),
