@@ -4,7 +4,7 @@ import {
   Select, Space, Switch, Table, Upload,
 } from 'antd';
 import type { TableColumnsType, UploadFile } from 'antd';
-import { DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
+import { CopyOutlined, DownloadOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { adminApi, downloadBlob } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
@@ -368,10 +368,13 @@ function QRModal({ exam, onClose }: { exam: ExamRow; onClose: () => void }) {
   useEffect(() => { adminApi.qrcode(exam.id).run().then(setInfo).catch(() => {}); }, [exam.id]);
   const draft = statusCodeOf(exam.status) === 0;
   const ulid = info?.public_id || exam.public_id || exam.ulid || '';
-  const link = location.protocol === 'file:'
-    ? `${location.href.split('#')[0]}#/e/${ulid}`
-    : `${location.origin}/e/${ulid}`;
-  const linkText = ulid ? `/e/${ulid}` : '—';
+  /** 二维码内容为后端生成的完整链接；后端未配置 public_base_url 时回退到当前站点。 */
+  const fullUrl = exam.qr_url || (ulid ? `${location.origin}/e/${ulid}` : '');
+  const copyLink = () => {
+    if (!fullUrl) { toast('暂无可用链接'); return; }
+    try { navigator.clipboard?.writeText(fullUrl); } catch { /* ignore */ }
+    toast(draft ? `已复制考试链接（发布后生效）：${fullUrl}` : `已复制考试链接：${fullUrl}`);
+  };
   const hasPassword = exam.has_password ?? Boolean(exam.password ?? exam.unified_password);
   const cells = Array.from({ length: 289 }, (_, i) => {
     const r = ((i * 7919 + ulid.length * 104729) % 100) / 100;
@@ -382,10 +385,7 @@ function QRModal({ exam, onClose }: { exam: ExamRow; onClose: () => void }) {
       subtitle={draft ? '考试尚未发布，发布后二维码才会生效' : '扫码进入本场登录页，二维码与场次绑定'} onClose={onClose}
       footer={<Space>
         <Button onClick={onClose}>关闭</Button>
-        <Button type="primary" onClick={() => {
-          try { navigator.clipboard?.writeText(link); } catch { /* ignore */ }
-          toast(draft ? `已复制考试链接（发布后生效）：${linkText}` : `已复制考试链接：${linkText}`);
-        }}>复制链接</Button>
+        <Button type="primary" onClick={copyLink}>复制完整链接</Button>
       </Space>}>
       {draft && <Alert type="warning" showIcon title="考试尚未发布，考生暂时无法进入；发布后二维码自动生效" />}
       <div className="qr-box" style={draft ? { marginTop: 12 } : undefined}>
@@ -395,11 +395,16 @@ function QRModal({ exam, onClose }: { exam: ExamRow; onClose: () => void }) {
         <div style={{ flex: 1, minWidth: 200, fontSize: 13, color: '#5b6577', lineHeight: 1.9 }}>
           <div><b style={{ color: 'var(--ink)' }}>{exam.name}</b></div>
           <div>{sessionOf(exam)} · {exam.duration ?? exam.duration_minutes} 分钟</div>
-          <div>链接：<span className="mono">{linkText}</span></div>
+          <div>
+            链接：<span className="mono">{fullUrl || '—'}</span>
+            <Button type="link" size="small" icon={<CopyOutlined />} onClick={copyLink}>复制</Button>
+          </div>
           <div>统一密码：{hasPassword ? '已设置' : '未设置'}</div>
           {draft
             ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>发布后可扫码或通过链接进入</div>
-            : <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>{info?.url?.startsWith('blob:') ? '二维码由后端生成，内容指向 /e/{ULID}' : '本机可用 '}<code>{ulid ? `#/e/${ulid}` : '—'}</code> 直接打开本场</div>}
+            : info?.url?.startsWith('blob:')
+              ? <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>二维码由后端生成，内容即上述完整链接</div>
+              : <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>完整链接：<code>{fullUrl || '—'}</code></div>}
         </div>
       </div>
     </Modal>

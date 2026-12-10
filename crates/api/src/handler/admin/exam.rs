@@ -54,7 +54,7 @@ pub async fn list_exams(
             .filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS)
             .count() as u64;
         let pending = repos::sheet::grading_summary(&state.db, e.id).await?.pending;
-        dtos.push(exam_dto(e, roster, submitted, pending));
+        dtos.push(exam_dto(e, roster, submitted, pending, &state.config.server.public_base_url));
     }
     Ok(Json(potato_types::ok(potato_types::Page::new(
         dtos,
@@ -101,10 +101,19 @@ pub struct ExamDto {
     pub submitted_count: u64,
     /// 待阅卷数。
     pub pending_count: u64,
+    /// 考生入口完整链接（基于 server.public_base_url）。
+    pub qr_url: String,
 }
 
 /// 由考试实体与统计值构造列表行。
-fn exam_dto(e: exam::Model, roster: u64, submitted: u64, pending: u64) -> ExamDto {
+fn exam_dto(
+    e: exam::Model,
+    roster: u64,
+    submitted: u64,
+    pending: u64,
+    public_base_url: &str,
+) -> ExamDto {
+    let qr_url = exam_qr_url(public_base_url, &e.public_id);
     ExamDto {
         id: e.id,
         public_id: e.public_id,
@@ -123,7 +132,17 @@ fn exam_dto(e: exam::Model, roster: u64, submitted: u64, pending: u64) -> ExamDt
         roster_count: roster,
         submitted_count: submitted,
         pending_count: pending,
+        qr_url,
     }
+}
+
+/// 考生入口链接：拼接 public_base_url 与 `/e/{public_id}`；base 为空时返回空串。
+fn exam_qr_url(public_base_url: &str, public_id: &str) -> String {
+    let base = public_base_url.trim_end_matches('/');
+    if base.is_empty() {
+        return String::new();
+    }
+    format!("{base}/e/{public_id}")
 }
 
 /// 新建考试。
@@ -167,7 +186,7 @@ pub async fn get_exam(
         .filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS)
         .count() as u64;
     let pending = repos::sheet::grading_summary(&state.db, id).await?.pending;
-    into_json(exam_dto(exam, roster, submitted, pending))
+    into_json(exam_dto(exam, roster, submitted, pending, &state.config.server.public_base_url))
 }
 
 /// 全站考试统计卡片：参试人数、已交卷、待阅卷、及格率。

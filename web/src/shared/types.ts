@@ -220,6 +220,8 @@ export interface ExamDTO {
   submitted_count?: number;
   /** 待阅卷份数。 */
   pending_count?: number;
+  /** 考生入口完整链接（后端按 public_base_url 生成）。 */
+  qr_url?: string;
 }
 
 /** 本场考生。 */
