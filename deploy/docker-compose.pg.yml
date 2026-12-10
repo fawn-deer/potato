@@ -5,9 +5,9 @@
 #
 # 叠加后：
 #   - 启动 db（postgres:19.0-alpine）与 redis（redis:8.12.2-alpine），两者带健康检查；
-#   - app 改用 deploy/config.docker.toml（standalone + PostgreSQL + Redis），
+#   - app 挂载 deploy/config.docker.toml（standalone + PostgreSQL + Redis），
 #     depends_on 两个服务健康后再启动；
-#   - app 不再挂载宿主的 ./data（volumes 用 !override 整体替换为只挂配置），
+#   - app 的 volumes 由 !override 整体替换为只挂配置，不挂宿主 ./data，
 #     数据落在命名卷 pgdata / redisdata。
 #
 # 生产环境使用前请修改 config.docker.toml 中的数据库密码与 public_base_url。
@@ -29,9 +29,8 @@ services:
       POSTGRES_DB: potato
       POSTGRES_USER: potato
       POSTGRES_PASSWORD: potato
-    # PostgreSQL 18 起官方镜像把卷挂载点从 /var/lib/postgresql/data 改为 /var/lib/postgresql，
-    # 实际数据目录为 $PGDATA=/var/lib/postgresql/19/docker（版本化子目录，便于 pg_upgrade）。
-    # 挂到旧路径 /var/lib/postgresql/data 会被 entrypoint 拒绝。
+    # 数据目录由 PGDATA 决定（本镜像为 /var/lib/postgresql/19/docker，版本化子目录，便于 pg_upgrade）；
+    # 卷挂载点为 /var/lib/postgresql。挂载到子目录 /var/lib/postgresql/data 会被 entrypoint 拒绝。
     volumes:
       - "pgdata:/var/lib/postgresql"
     healthcheck:

@@ -171,7 +171,6 @@ pub struct PartInput {
 }
 
 /// 保存试卷（替换全部条目）。`force=false` 时若被非草稿考试引用 → 40902。
-// 参数即试卷列本身，拆成结构体会让 api 层多包一层而无可读性收益，故保留扁平签名。
 #[allow(clippy::too_many_arguments)]
 pub async fn save(
     db: &DatabaseConnection,

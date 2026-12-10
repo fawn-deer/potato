@@ -15,16 +15,15 @@ RUN bun run build
 FROM rust:1.100.1-alpine AS rust-builder
 WORKDIR /build
 
-# Alpine 原生 musl 工具链（build-base 已含 musl-dev，显式保留无副作用）
-# 不需要 openssl-dev / openssl / pkgconfig：依赖链中无 OpenSSL（TLS 走 rustls），
-# SQLite 通过 libsqlite3-sys 的 bundled 特性用 cc 内部编译，不会走 pkg-config 探测；
-# 仅有的 -sys crate 就是 bundled 的 libsqlite3-sys，只需 C 编译器。
-# 若将来引入需要系统库的 -sys crate（如切换到 native-tls/system-openssl），再按需补装。
-# 注：reqwest 只作为 potato-api 的 dev-dependency 存在且未关闭默认特性，
-# 在 Linux 上会间接需要 openssl-dev —— 因此本镜像只构建 --bin server/job（不含
-# dev-dependencies）；若要在容器内跑 cargo test/--all-targets，需另行补装 openssl-dev。
-# 注：rust:1.100.1-alpine 基于 Alpine 3.24，宿主 target 已是 x86_64-unknown-linux-musl；
-# 保留 rustup target add（幂等，已存在则跳过）与 --target 写法，构建命令无需改动。
+# Alpine 原生 musl 工具链（build-base 已含 musl-dev）。
+# 不装 openssl-dev / openssl / pkgconfig：依赖链中无 OpenSSL（TLS 走 rustls），
+# SQLite 通过 libsqlite3-sys 的 bundled 特性用 cc 内部编译，不走 pkg-config 探测；
+# 唯一的 -sys crate 是 bundled 的 libsqlite3-sys，只需 C 编译器。
+# 引入需要系统库的 -sys crate（如 native-tls / system-openssl）时补装 openssl-dev / pkgconfig。
+# 注：reqwest 只在 potato-api 的 dev-dependencies 里（default-features = false，TLS 走 rustls）；
+# 镜像只构建 --bin server/job，不编译 dev-dependencies。
+# 注：rust:1.100.1-alpine 基于 Alpine 3.24，宿主 target 为 x86_64-unknown-linux-musl；
+# rustup target add 幂等（已存在则跳过）。
 RUN apk add --no-cache musl-dev build-base \
     && rustup target add x86_64-unknown-linux-musl
 
@@ -59,9 +58,8 @@ RUN touch crates/*/src/lib.rs crates/api/src/bin/*.rs \
          -p potato-api --bin server --bin job
 
 # ---------- 阶段 3：运行镜像 ----------
-# 不装 ca-certificates / tzdata：运行时没有任何出站 HTTPS 请求，日志与业务时间统一使用 UTC
-#（仓库内无 Local::now / TZ 依赖）。若将来引入 webhook、邮件、对象存储等出站调用，
-# 需要把 ca-certificates 补回来。
+# 不装 ca-certificates / tzdata：运行时没有出站 HTTPS 请求，日志与业务时间统一使用 UTC
+#（仓库内无 Local::now / TZ 依赖）；引入 webhook、邮件、对象存储等出站调用时需安装 ca-certificates。
 FROM alpine:3.25.0
 # 一层完成：非 root 用户、可写数据目录、默认运行配置。
 # SQLite 落在数据卷 /app/data 下，显式绝对路径避免随工作目录漂移；

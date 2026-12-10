@@ -88,7 +88,7 @@ impl ScoreQueue {
 
     /// 尝试入队，不阻塞；返回值表示是否入队成功。
     ///
-    /// 保留原签名供既有调用点使用，内部委托 [`try_enqueue`](Self::try_enqueue)。
+    /// 内部委托 [`try_enqueue`](Self::try_enqueue)。
     pub fn enqueue(&self, sheet_id: i64) -> bool {
         self.try_enqueue(sheet_id)
     }
@@ -115,7 +115,7 @@ impl ScoreQueue {
         self.dropped.load(Ordering::Relaxed)
     }
 
-    /// 返回累计被丢弃的条目数（[`dropped`](Self::dropped) 的旧名，保留兼容）。
+    /// 返回累计被丢弃的条目数（同 [`dropped`](Self::dropped)）。
     pub fn dropped_count(&self) -> u64 {
         self.dropped()
     }

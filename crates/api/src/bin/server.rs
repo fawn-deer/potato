@@ -257,7 +257,7 @@ async fn run_score_worker(state: AppState) {
     tracing::error!("判分队列已关闭，worker 退出");
 }
 
-/// 队列中的单条判分：按 id 精确取卷，不再全表扫描。
+/// 队列中的单条判分：按 id 精确取卷。
 async fn score_one_queued(state: &AppState, sheet_id: i64) -> AppResult<ScoreOutcome> {
     let Some(sheet) = repos::sheet::find_submitted_by_id(&state.db, sheet_id as i32).await? else {
         return Ok(ScoreOutcome::Skipped);
