@@ -32,7 +32,14 @@ Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建
 
 ## 多平台发布
 
-发布包由 `scripts/package.sh` 生成（`just dist` 是它的封装），一次产出 6 个目标：
+发布包由 `scripts/package.sh` 生成（`just dist` 是其封装）。有两种模式：
+
+| 命令 | 产物 |
+| --- | --- |
+| `just dist` | 配置包：全注释 `config.toml` + `config.schema.json` + `README.txt`，不含可执行文件 |
+| `WITH_BINARIES=1 just dist` | 完整包：配置包内容 + `server` 二进制，需要 zig 交叉编译工具链 |
+
+默认 `just dist` 只打配置包：不编译 Rust、不检查 zig / cargo-zigbuild / rustup target、也不构建 `web/dist`，秒级完成。两种模式都产出下面 6 个按平台命名的归档（配置包内容与平台无关，命名保持一致，便于将来直接切回带二进制的完整包）：
 
 | 平台标识 | Rust target | 归档 |
 | --- | --- | --- |
@@ -43,7 +50,13 @@ Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建
 | windows-amd64 | `x86_64-pc-windows-gnullvm` | `dist/potato-<version>-windows-amd64.zip` |
 | windows-arm64 | `aarch64-pc-windows-gnullvm` | `dist/potato-<version>-windows-arm64.zip` |
 
-前置工具链（macOS 上的交叉编译依赖 zig 作为链接器）：
+包内文件（同一层）：
+
+- 两种模式共有：`config.toml`（全注释配置模板，解压即可用，取消注释即覆盖内置默认值）、`config.schema.json`（配置的 JSON Schema，字段含义 / 默认值 / 取值范围）、`README.txt`（使用说明）；
+- 仅 `WITH_BINARIES=1` 额外包含：`server`（Windows 为 `server.exe`）。`job` 命令行工具不打进发布包，需要时用源码构建（`just build` 后用 `./target/debug/job`）。
+- 启动方式为 `./server config.toml`：`server` 不带参数时使用内置默认值，不会自动读取同目录的 `config.toml`。
+
+完整包的前置工具链（macOS 上交叉编译用 zig 作链接器，仅 `WITH_BINARIES=1` 需要）：
 
 ```bash
 brew install zig
@@ -61,21 +74,22 @@ Homebrew 不可用或下载失败时，也可直接从 <https://ziglang.org/down
 用法：
 
 ```bash
-just dist              # 等价于 ./scripts/package.sh
-./scripts/package.sh aarch64-unknown-linux-musl   # 只打某个目标（可传平台标识，如 linux-arm64）
+just dist                                        # 默认：配置包
+WITH_BINARIES=1 just dist                        # 完整包（编译 server）
+./scripts/package.sh aarch64-unknown-linux-musl  # 只打某个目标（也可传平台标识，如 linux-arm64）
 ```
 
-脚本会先确保 `web/dist` 存在（缺失时才在 `web/` 下执行 `bun run build`），再逐目标构建、打包并打印汇总表；缺少 zig / cargo-zigbuild / 对应 rust target 时只跳过该目标并提示安装命令，不影响其它目标。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），仓库无 tag 时用 workspace 版本。
+脚本固定三阶段执行：先生成配置产物（`just schema`，已是最新则跳过），再逐目标编译 `server`（仅 `WITH_BINARIES=1`），最后统一打包并打印汇总表；`WITH_BINARIES=1` 时缺 zig / cargo-zigbuild / 对应 rust target 的目标仍会产出配置包，但整体退出码非 0。完整包编译前会确保 `web/dist` 存在（缺失时才在 `web/` 下执行 `bun run build`）。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），仓库无 tag 时用 workspace 版本。
 
-每个包解压后为同一层四个文件：`server`（Windows 为 `server.exe`）、`job`（`job.exe`）、`config.toml.example`、`README.txt`。`dist/` 已在 `.gitignore` 中，不纳入版本库。
+配置模板与 schema：仓库内 `deploy/config.example.toml` 为全注释模板（入库，避免与本地 `deploy/config.dev.toml` 混淆），与 `deploy/config.schema.json` 一起由 `just schema` 从 `AppConfig` 的 schema 生成（已是最新则跳过）；打包时改名为包内的 `config.toml`（解压即可用）。模板所有配置项默认被注释、取消注释即覆盖内置默认值，首行 `#:schema config.schema.json` 供编辑器关联 schema 做补全与校验。
 
-平台兼容性差异：
+完整包中二进制的平台差异：
 
 - Linux 为 musl 静态链接，单文件拷过去即可运行，不依赖系统 glibc；
 - Windows 为 gnullvm（LLVM/MinGW 工具链），UCRT 由 Windows 10 及以上系统自带，目标机无需安装 VC++ 运行库；
 - macOS 为原生动态链接，需在对应架构的 macOS 上运行（arm64 包不能在 Intel 机器上跑）。
 
-Docker 镜像构建本次未改动，仍只产出单架构镜像（构建机架构），多架构发布暂只覆盖上表的二进制包。
+`dist/` 已在 `.gitignore` 中，不纳入版本库。Docker 镜像构建不受打包模式影响，仍只产出单架构镜像（构建机架构），多架构发布暂只覆盖上表产物。
 
 ## 运行配置
 

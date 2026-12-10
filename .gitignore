@@ -34,6 +34,8 @@ bun.lockb
 
 # ---------- 本地配置与私密文件 ----------
 deploy/config*.toml
+# 例外：全注释配置模板是文档，需要入库（由 `just config-example` 生成）
+!deploy/config.example.toml
 .env
 .env.*
 !.env.example

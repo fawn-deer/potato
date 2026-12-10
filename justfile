@@ -3,9 +3,18 @@
 # 默认配方：不带参数执行 `just` 即生成 schema 并构建 workspace。
 default: build
 
-[doc("仅重新生成 deploy/config.schema.json")]
+[doc("重新生成 deploy/config.schema.json 与 deploy/config.example.toml（已是最新则跳过）")]
 schema:
-    cargo run --quiet -p potato-api --bin gen_schema
+    @set -e; \
+      schema=deploy/config.schema.json; \
+      example=deploy/config.example.toml; \
+      if [ -f "$schema" ] && [ -f "$example" ] && \
+         [ -z "$(find crates/api/src/config.rs crates/api/src/bin/gen_schema.rs \
+              \( -newer "$schema" -o -newer "$example" \) -print -quit 2>/dev/null)" ]; then \
+        echo "schema 已是最新，跳过生成"; \
+      else \
+        cargo run --quiet -p potato-api --bin gen_schema; \
+      fi
 
 [doc("生成 schema 后构建整个 workspace（需已存在 web/dist，先执行 just web-build）")]
 build: schema
@@ -57,7 +66,7 @@ web-build:
 [doc("构建前端产物后编译后端（发布/首次构建用）")]
 release: web-build build
 
-[doc("构建多平台 release 包（linux/darwin/windows × amd64/arm64，输出到 dist/）")]
+[doc("构建多平台 release 包（linux/darwin/windows × amd64/arm64，输出到 dist/）；默认只打配置包，完整包用 WITH_BINARIES=1")]
 dist:
     ./scripts/package.sh
 
