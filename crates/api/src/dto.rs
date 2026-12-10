@@ -490,7 +490,7 @@ pub struct QuestionScoreInput {
 /// 按题提交阅卷请求。
 #[derive(Debug, Deserialize)]
 pub struct GradeByQuestionRequest {
-    /// 题目自增 ID 或对外标识。
+    /// 题目快照的对外标识（`GradingQuestionGroup.public_id`），同一题的多份答卷共用。
     pub question_id: String,
     /// 打分条目列表。
     pub scores: Vec<QuestionScoreInput>,

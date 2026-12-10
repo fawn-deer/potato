@@ -470,12 +470,12 @@ pub struct GradingPersonRow {
     pub sheet: answer_sheet::Model,
     /// 考生数据。
     pub candidate: exam_candidate::Model,
-    /// 客观题分，单位分。
-    pub objective_score: f64,
-    /// 主观题分，单位分。
-    pub subjective_score: f64,
-    /// 总分，单位分。
-    pub total_score: f64,
+    /// 客观题分，单位分；未出分为 null。
+    pub objective_score: Option<f64>,
+    /// 主观题分，单位分；未出分为 null。
+    pub subjective_score: Option<f64>,
+    /// 总分，单位分；未出分为 null。
+    pub total_score: Option<f64>,
     /// 是否及格。
     pub is_pass: Option<bool>,
     /// 答卷状态。
@@ -486,6 +486,7 @@ pub struct GradingPersonRow {
     pub submit_at: Option<String>,
 }
 
+/// 按人阅卷列表：仅统计已交卷的答卷，作答中（in_progress）不进阅卷池。
 pub async fn grading_by_person(
     db: &DatabaseConnection,
     exam_id: i32,
@@ -497,6 +498,9 @@ pub async fn grading_by_person(
     let sheets = list_by_exam(db, exam_id).await?;
     let mut rows = Vec::new();
     for s in sheets {
+        if s.status == SHEET_IN_PROGRESS {
+            continue;
+        }
         let Some(c) = exam_candidate::Entity::find_by_id(s.candidate_id)
             .one(db)
             .await
@@ -508,14 +512,17 @@ pub async fn grading_by_person(
             }
         }
         let switches = switch_count(db, s.id).await?;
+        // 未出分（待阅卷 / 判分失败等）不下发分数，与成绩列表、答卷详情保持一致。
+        let graded = s.status == SHEET_GRADED;
+        let score = |x100: i64| graded.then_some(x100 as f64 / 100.0);
         rows.push(GradingPersonRow {
             name: c.name.clone(),
             account: c.account.clone(),
             switches,
             is_pass: s.is_pass.map(|v| v != 0),
-            objective_score: s.objective_score_x100 as f64 / 100.0,
-            subjective_score: s.subjective_score_x100 as f64 / 100.0,
-            total_score: s.total_score_x100 as f64 / 100.0,
+            objective_score: score(s.objective_score_x100),
+            subjective_score: score(s.subjective_score_x100),
+            total_score: score(s.total_score_x100),
             sheet: s,
             candidate: c,
             status: SheetStatus::InProgress,
@@ -537,11 +544,13 @@ pub async fn grading_by_person(
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingSummary {
-    /// 待处理数量。
+    /// 待阅卷数量（status=pending_grading）。
     pub pending: u64,
-    /// 已阅卷数量。
+    /// 已阅卷数量（status=graded）。
     pub graded: u64,
-    /// 总数量。
+    /// 已交卷数量（status≠in_progress，含待阅卷 / 已出分 / 判分失败）。
+    pub submitted: u64,
+    /// 本场全部答卷数量（含作答中）。
     pub total: u64,
 }
 
@@ -572,6 +581,13 @@ pub async fn grading_summary(db: &DatabaseConnection, exam_id: i32) -> AppResult
         .count(db)
         .await
         .map_err(map_err)?;
+    // 已交卷口径：排除作答中的答卷，与阅卷列表 / 成绩列表保持一致。
+    let submitted = answer_sheet::Entity::find()
+        .filter(answer_sheet::Column::ExamId.eq(exam_id))
+        .filter(answer_sheet::Column::Status.ne(SHEET_IN_PROGRESS))
+        .count(db)
+        .await
+        .map_err(map_err)?;
     let total = answer_sheet::Entity::find()
         .filter(answer_sheet::Column::ExamId.eq(exam_id))
         .count(db)
@@ -580,15 +596,17 @@ pub async fn grading_summary(db: &DatabaseConnection, exam_id: i32) -> AppResult
     Ok(GradingSummary {
         pending,
         graded,
+        submitted,
         total,
     })
 }
 
-/// 按题视图：本场未评分的主观题，按 question_id 分组。
+/// 按题视图：本场未评分的主观题，按题目快照 public_id 分组。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GradingQuestionGroup {
+    /// 题库题自增 ID；自建题为空，仅作展示，阅卷键使用 public_id。
     pub question_id: Option<i32>,
-    /// 对外标识，26 位 ULID。
+    /// 题目快照的对外标识（阅卷提交键），同一题的多个答卷快照一致。
     pub public_id: String,
     /// 题目快照 JSON 字符串。
     pub question_snapshot: String,
@@ -619,6 +637,23 @@ pub struct GradingQuestionItem {
     pub answer: String,
     /// 作答项对外标识，26 位 ULID。
     pub item_public_id: String,
+    /// 所属答卷状态（待阅卷 / 已出分等）。
+    pub status: SheetStatus,
+}
+
+/// 题目快照中的对外标识；快照非法或缺少 public_id 时返回 None。
+pub fn snapshot_public_id(snapshot: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(snapshot).ok()?;
+    value
+        .get("public_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .filter(|s| !s.is_empty())
+}
+
+/// 答案项对应题目的快照对外标识，阅卷按题分组的稳定键。
+pub fn item_question_public_id(item: &answer_item::Model) -> Option<String> {
+    snapshot_public_id(&item.question_snapshot)
 }
 
 /// 逐题作答转展示文本：数组以「、」连接，字符串原样，空作答返回空串。
@@ -641,6 +676,7 @@ fn answer_text(answer: Option<&str>) -> String {
     }
 }
 
+/// 按题阅卷列表：仅取已交卷的答卷，按题目快照 public_id 分组。
 pub async fn grading_by_question(
     db: &DatabaseConnection,
     exam_id: i32,
@@ -649,6 +685,7 @@ pub async fn grading_by_question(
 ) -> AppResult<(Vec<GradingQuestionGroup>, u64)> {
     let sheets = answer_sheet::Entity::find()
         .filter(answer_sheet::Column::ExamId.eq(exam_id))
+        .filter(answer_sheet::Column::Status.ne(SHEET_IN_PROGRESS))
         .all(db)
         .await
         .map_err(map_err)?;
@@ -668,8 +705,8 @@ pub async fn grading_by_question(
             if qtype != "essay" && qtype != "subjective" {
                 continue;
             }
-            let key = q.get("public_id").and_then(|v| v.as_str()).map(str::to_owned)
-                .unwrap_or_else(|| item.public_id.clone());
+            // 分组键统一为题目快照 public_id；快照缺失时才退化到答案项自身的标识。
+            let key = item_question_public_id(&item).unwrap_or_else(|| item.public_id.clone());
             let stem = q.get("stem").and_then(|v| v.as_str()).unwrap_or("").to_owned();
             let score = q.get("score_x100").and_then(|v| v.as_i64()).unwrap_or(0);
             let group = groups.entry(key.clone()).or_insert_with(|| GradingQuestionGroup {
@@ -692,6 +729,7 @@ pub async fn grading_by_question(
                     name: c.name.clone(),
                     answer: answer_text(item.answer.as_deref()),
                     item_public_id: item.public_id.clone(),
+                    status: s.status,
                 });
             }
         }
@@ -710,7 +748,7 @@ pub async fn grading_by_question(
     Ok((items, total))
 }
 
-/// 单题打分（按人视图）：校验 0 ≤ score ≤ 满分。
+/// 单题打分：要求答卷已交卷，且 0 ≤ score ≤ 满分。
 pub async fn grade_item(
     db: &DatabaseConnection,
     item_public_id: &str,
@@ -721,6 +759,14 @@ pub async fn grade_item(
     let item = find_item_by_public_id(db, item_public_id)
         .await?
         .ok_or_else(|| AppError::NotFound("答案项不存在".into()))?;
+    let sheet = answer_sheet::Entity::find_by_id(item.sheet_id)
+        .one(db)
+        .await
+        .map_err(map_err)?
+        .ok_or_else(|| AppError::NotFound("答卷不存在".into()))?;
+    if sheet.status == SHEET_IN_PROGRESS {
+        return Err(AppError::Conflict("答卷尚未交卷，无法阅卷".into()));
+    }
     let q: serde_json::Value = serde_json::from_str(&item.question_snapshot).unwrap_or_default();
     let full = q.get("score_x100").and_then(|v| v.as_i64()).unwrap_or(0);
     if score_x100 < 0 || score_x100 > full {
@@ -865,6 +911,7 @@ pub async fn result_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<Re
     })
 }
 
+/// 成绩列表行。未出分的答卷分数字段为 null，前端显示「—」。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ResultRow {
     /// 考生姓名。
@@ -885,18 +932,19 @@ pub struct ResultRow {
     pub sheet: answer_sheet::Model,
     /// 考生数据。
     pub candidate: exam_candidate::Model,
-    /// 客观题分，单位分。
-    pub objective_score: f64,
-    /// 主观题分，单位分。
-    pub subjective_score: f64,
-    /// 总分，单位分。
-    pub total_score: f64,
-    /// 是否及格。
+    /// 客观题分，单位分；未出分为 null。
+    pub objective_score: Option<f64>,
+    /// 主观题分，单位分；未出分为 null。
+    pub subjective_score: Option<f64>,
+    /// 总分，单位分；未出分为 null。
+    pub total_score: Option<f64>,
+    /// 是否及格；未出分为 null。
     pub is_pass: Option<bool>,
     /// 切屏次数。
     pub switch_count: i64,
 }
 
+/// 成绩列表：排除作答中的答卷；及格筛选只命中已出分的答卷。
 pub async fn results(
     db: &DatabaseConnection,
     exam_id: i32,
@@ -908,6 +956,9 @@ pub async fn results(
     let sheets = list_by_exam(db, exam_id).await?;
     let mut rows = Vec::new();
     for s in sheets {
+        if s.status == SHEET_IN_PROGRESS {
+            continue;
+        }
         let Some(c) = exam_candidate::Entity::find_by_id(s.candidate_id)
             .one(db)
             .await
@@ -918,13 +969,16 @@ pub async fn results(
                 continue;
             }
         }
+        // is_pass 为空表示待阅卷 / 判分失败：既不算及格也不算不及格。
         match pass_filter.unwrap_or("all") {
-            "pass" if s.is_pass.unwrap_or(0) == 0 => continue,
-            "fail" if s.is_pass.unwrap_or(0) != 0 => continue,
+            "pass" if s.is_pass != Some(1) => continue,
+            "fail" if s.is_pass != Some(0) => continue,
             "pending" if s.status != SHEET_PENDING && s.status != SHEET_SUBMITTED => continue,
             _ => {}
         }
         let switches = switch_count(db, s.id).await?;
+        let graded = s.status == SHEET_GRADED;
+        let score = |x100: i64| graded.then_some(x100 as f64 / 100.0);
         rows.push(ResultRow {
             name: c.name.clone(),
             account: c.account.clone(),
@@ -934,9 +988,9 @@ pub async fn results(
             submit_at: s.submit_at.clone(),
             score_error: s.score_error.clone(),
             is_pass: s.is_pass.map(|v| v != 0),
-            objective_score: s.objective_score_x100 as f64 / 100.0,
-            subjective_score: s.subjective_score_x100 as f64 / 100.0,
-            total_score: s.total_score_x100 as f64 / 100.0,
+            objective_score: score(s.objective_score_x100),
+            subjective_score: score(s.subjective_score_x100),
+            total_score: score(s.total_score_x100),
             sheet: s,
             candidate: c,
             switch_count: switches,
@@ -951,7 +1005,8 @@ pub async fn results(
     Ok((rows[start..end].to_vec(), total, stats))
 }
 
-/// 题目正确率（限本场，最多 12 题，按作答次数排序）。
+/// 题目正确率（限本场已交卷答卷，最多 12 题，按作答次数排序）。
+/// 聚合键为题目快照 public_id，因此自建题（question_id 为空）同样计入。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct QuestionStatRow {
     pub public_id: String,
@@ -970,18 +1025,21 @@ pub struct QuestionStatRow {
 pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<Vec<QuestionStatRow>> {
     let sheets = answer_sheet::Entity::find()
         .filter(answer_sheet::Column::ExamId.eq(exam_id))
+        .filter(answer_sheet::Column::Status.ne(SHEET_IN_PROGRESS))
         .all(db)
         .await
         .map_err(map_err)?;
     let mut map: std::collections::HashMap<String, QuestionStatRow> = std::collections::HashMap::new();
     for s in sheets {
-        let snapshot: Vec<FrozenQuestion> = serde_json::from_str(&s.paper_snapshot).unwrap_or_default();
         for item in items_of(db, s.id).await? {
             if item.answer.is_none() {
                 continue;
             }
-            let Some(q) = snapshot.iter().find(|f| f.question_id == item.question_id && f.question_id.is_some()) else { continue };
-            if q.qtype == potato_core::sampling::QuestionType::Essay {
+            // 逐题按自身快照聚合：题库题与自建题共用 public_id 口径。
+            let Ok(q) = serde_json::from_str::<FrozenQuestion>(&item.question_snapshot) else {
+                continue;
+            };
+            if q.public_id.is_empty() {
                 continue;
             }
             let entry = map.entry(q.public_id.clone()).or_insert_with(|| QuestionStatRow {
@@ -993,6 +1051,7 @@ pub async fn question_stats(db: &DatabaseConnection, exam_id: i32) -> AppResult<
                 rate: 0.0,
             });
             entry.answered += 1;
+            // 主观题没有对错标记，作答次数计入，正确次数与正确率保持 0（前端按题型显示「—」）。
             if item.is_correct.unwrap_or(0) != 0 {
                 entry.correct += 1;
             }
@@ -1082,26 +1141,28 @@ mod tests {
         (e, c)
     }
 
-    /// 建一张已交卷的答卷，逐题写入快照与作答。
-    async fn submitted_sheet(
+    /// 建一张指定状态的答卷，逐题写入快照与作答。
+    async fn sheet_with_status(
         db: &DatabaseConnection,
         exam_id: i32,
         candidate_id: i32,
+        status: SheetStatus,
         items: &[(FrozenQuestion, Option<&str>)],
     ) -> answer_sheet::Model {
+        let submitted = status != SHEET_IN_PROGRESS;
         let sheet = answer_sheet::ActiveModel {
             public_id: Set(new_ulid()),
             exam_id: Set(exam_id),
             candidate_id: Set(candidate_id),
             paper_snapshot: Set(serde_json::to_string(&items.iter().map(|(q, _)| q).collect::<Vec<_>>()).unwrap()),
             started_at: Set(now_rfc3339()),
-            submit_at: Set(Some(now_rfc3339())),
-            submit_type: Set(Some(SubmitType::Manual)),
+            submit_at: Set(submitted.then(now_rfc3339)),
+            submit_type: Set(submitted.then_some(SubmitType::Manual)),
             objective_score_x100: Set(0),
             subjective_score_x100: Set(0),
             total_score_x100: Set(0),
             is_pass: Set(None),
-            status: Set(SHEET_SUBMITTED),
+            status: Set(status),
             score_attempts: Set(0),
             score_error: Set(None),
             graded_at: Set(None),
@@ -1129,6 +1190,38 @@ mod tests {
             .expect("建答案项");
         }
         sheet
+    }
+
+    /// 建一张已交卷的答卷（status=submitted）。
+    async fn submitted_sheet(
+        db: &DatabaseConnection,
+        exam_id: i32,
+        candidate_id: i32,
+        items: &[(FrozenQuestion, Option<&str>)],
+    ) -> answer_sheet::Model {
+        sheet_with_status(db, exam_id, candidate_id, SHEET_SUBMITTED, items).await
+    }
+
+    /// 主观题快照。
+    fn essay_snapshot(question_id: Option<i32>, score_x100: i64) -> FrozenQuestion {
+        let mut q = radio_snapshot(question_id, score_x100);
+        q.qtype = QuestionType::Essay;
+        q.stem = "主观题题干".to_owned();
+        q.options = vec![];
+        q.answer = vec![];
+        q
+    }
+
+    /// 再给本场考试加一名考生。
+    async fn extra_candidate(
+        db: &DatabaseConnection,
+        exam_id: i32,
+        name: &str,
+        account: &str,
+    ) -> exam_candidate::Model {
+        super::super::exam::add_candidate(db, exam_id, name, account, None)
+            .await
+            .expect("加名单")
     }
 
     #[tokio::test]
@@ -1290,5 +1383,342 @@ mod tests {
         .expect("建新答卷");
         assert_eq!(reused.id, old_sheet_id);
         assert_eq!(switch_count(&db, reused.id).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn grading_summary_counts_only_submitted_sheets() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        let c3 = extra_candidate(&db, e.id, "王五", "A003").await;
+        sheet_with_status(&db, e.id, c1.id, SHEET_IN_PROGRESS, &[]).await;
+        sheet_with_status(
+            &db,
+            e.id,
+            c2.id,
+            SHEET_SUBMITTED,
+            &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))],
+        )
+        .await;
+        sheet_with_status(
+            &db,
+            e.id,
+            c3.id,
+            SHEET_PENDING,
+            &[(essay_snapshot(None, 2000), Some(r#"["答"]"#))],
+        )
+        .await;
+
+        let summary = grading_summary(&db, e.id).await.expect("阅卷汇总");
+        assert_eq!(summary.submitted, 2, "已交卷口径不含 in_progress");
+        assert_eq!(summary.total, 3, "total 仍为本场全部答卷");
+        assert_eq!(summary.pending, 1);
+        assert_eq!(summary.graded, 0);
+    }
+
+    #[tokio::test]
+    async fn grading_by_person_excludes_in_progress() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        sheet_with_status(&db, e.id, c1.id, SHEET_IN_PROGRESS, &[]).await;
+        sheet_with_status(
+            &db,
+            e.id,
+            c2.id,
+            SHEET_SUBMITTED,
+            &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))],
+        )
+        .await;
+
+        let (rows, total, summary) = grading_by_person(&db, e.id, None, 1, 10)
+            .await
+            .expect("按人阅卷列表");
+        assert_eq!(total, 1, "作答中的答卷不进阅卷池");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].account, "A002");
+        assert_eq!(rows[0].status, SHEET_SUBMITTED, "行内带答卷状态");
+        assert_eq!(summary.submitted, 1);
+        assert!(rows.iter().all(|r| r.status != SHEET_IN_PROGRESS));
+    }
+
+    #[tokio::test]
+    async fn grading_by_person_hides_scores_until_graded() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        let c3 = extra_candidate(&db, e.id, "王五", "A003").await;
+        // 待阅卷：主观题未落分，三个分数字段都应为 None（与成绩列表、答卷详情一致）。
+        sheet_with_status(
+            &db,
+            e.id,
+            c1.id,
+            SHEET_PENDING,
+            &[(essay_snapshot(None, 2000), Some(r#"["答"]"#))],
+        )
+        .await;
+        // 判分失败：同样不下发分数。
+        sheet_with_status(
+            &db,
+            e.id,
+            c3.id,
+            SHEET_FAILED,
+            &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))],
+        )
+        .await;
+        // 已出分：纯客观题判分后直接进入 graded。
+        let graded = submitted_sheet(
+            &db,
+            e.id,
+            c2.id,
+            &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))],
+        )
+        .await;
+        score_sheet(&db, graded.id, "no_partial").await.expect("判分");
+
+        let (rows, total, _) = grading_by_person(&db, e.id, None, 1, 10)
+            .await
+            .expect("按人阅卷列表");
+        assert_eq!(total, 3);
+
+        let pending_row = rows
+            .iter()
+            .find(|r| r.status == SHEET_PENDING)
+            .expect("待阅卷行");
+        assert_eq!(pending_row.objective_score, None, "待阅卷不下发 0.0");
+        assert_eq!(pending_row.subjective_score, None);
+        assert_eq!(pending_row.total_score, None);
+
+        let failed_row = rows
+            .iter()
+            .find(|r| r.status == SHEET_FAILED)
+            .expect("判分失败行");
+        assert_eq!(failed_row.objective_score, None, "判分失败不下发 0.0");
+        assert_eq!(failed_row.subjective_score, None);
+        assert_eq!(failed_row.total_score, None);
+
+        let graded_row = rows
+            .iter()
+            .find(|r| r.status == SHEET_GRADED)
+            .expect("已出分行");
+        assert_eq!(graded_row.objective_score, Some(100.0));
+        assert_eq!(graded_row.subjective_score, Some(0.0));
+        assert_eq!(graded_row.total_score, Some(100.0));
+    }
+
+    #[tokio::test]
+    async fn grading_by_question_excludes_in_progress() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        let essay = essay_snapshot(None, 2000);
+        // 同一道题（同一份快照）分别出现在作答中与待阅卷答卷里。
+        sheet_with_status(
+            &db,
+            e.id,
+            c1.id,
+            SHEET_IN_PROGRESS,
+            &[(essay.clone(), Some(r#"["未交卷作答"]"#))],
+        )
+        .await;
+        sheet_with_status(
+            &db,
+            e.id,
+            c2.id,
+            SHEET_PENDING,
+            &[(essay.clone(), Some(r#"["已交卷作答"]"#))],
+        )
+        .await;
+
+        let (groups, total) = grading_by_question(&db, e.id, 1, 10)
+            .await
+            .expect("按题阅卷列表");
+        assert_eq!(total, 1, "只有一道题待阅");
+        let group = &groups[0];
+        assert_eq!(group.public_id, essay.public_id, "分组键为快照 public_id");
+        assert_eq!(group.ungraded_count, 1, "作答中答卷不计入待阅份数");
+        assert_eq!(group.items.len(), 1);
+        assert_eq!(group.items[0].account, "A002");
+        assert_eq!(group.items[0].status, SHEET_PENDING);
+    }
+
+    #[tokio::test]
+    async fn grade_item_rejects_in_progress_sheet() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = sheet_with_status(
+            &db,
+            e.id,
+            c.id,
+            SHEET_IN_PROGRESS,
+            &[(essay_snapshot(None, 2000), Some(r#"["答"]"#))],
+        )
+        .await;
+        let item = items_of(&db, sheet.id).await.unwrap().remove(0);
+
+        let err = grade_item(&db, &item.public_id, 1000, None, 1)
+            .await
+            .expect_err("未交卷答卷不能打分");
+        assert!(
+            matches!(&err, AppError::Conflict(m) if m.contains("尚未交卷")),
+            "应返回状态冲突错误，实际: {err:?}"
+        );
+        let after = items_of(&db, sheet.id).await.unwrap().remove(0);
+        assert_eq!(after.score_x100, None, "未落分");
+    }
+
+    #[tokio::test]
+    async fn results_exclude_in_progress_and_filter_by_pass() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        let c3 = extra_candidate(&db, e.id, "王五", "A003").await;
+        let c4 = extra_candidate(&db, e.id, "赵六", "A004").await;
+
+        // 作答中：不进成绩列表。
+        sheet_with_status(&db, e.id, c1.id, SHEET_IN_PROGRESS, &[]).await;
+        // 待阅卷（is_pass 为空、分数未出）。
+        sheet_with_status(
+            &db,
+            e.id,
+            c2.id,
+            SHEET_PENDING,
+            &[(essay_snapshot(None, 2000), Some(r#"["答"]"#))],
+        )
+        .await;
+        // 已出分的及格 / 不及格答卷各一份。
+        let pass = submitted_sheet(&db, e.id, c3.id, &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))]).await;
+        score_sheet(&db, pass.id, "no_partial").await.expect("判分");
+        let fail = submitted_sheet(&db, e.id, c4.id, &[(radio_snapshot(None, 10000), Some(r#"["B"]"#))]).await;
+        score_sheet(&db, fail.id, "no_partial").await.expect("判分");
+
+        let (rows, total, _) = results(&db, e.id, None, Some("all"), 1, 10)
+            .await
+            .expect("成绩列表");
+        assert_eq!(total, 3, "作答中答卷不进成绩列表");
+        assert!(rows.iter().all(|r| r.status != SHEET_IN_PROGRESS));
+        let pending_row = rows.iter().find(|r| r.status == SHEET_PENDING).expect("待阅卷行");
+        assert_eq!(pending_row.is_pass, None);
+        assert_eq!(pending_row.total_score, None, "未出分不返回 0.0");
+        assert_eq!(pending_row.objective_score, None);
+        assert_eq!(pending_row.subjective_score, None);
+        let pass_row = rows.iter().find(|r| r.account == "A003").expect("及格行");
+        assert_eq!(pass_row.is_pass, Some(true));
+        assert_eq!(pass_row.total_score, Some(100.0));
+
+        let (fail_rows, fail_total, _) = results(&db, e.id, None, Some("fail"), 1, 10)
+            .await
+            .expect("不及格筛选");
+        assert_eq!(fail_total, 1, "只有 is_pass=0 命中不及格");
+        assert_eq!(fail_rows[0].account, "A004");
+        assert!(fail_rows.iter().all(|r| r.is_pass == Some(false)));
+
+        let (pass_rows, pass_total, _) = results(&db, e.id, None, Some("pass"), 1, 10)
+            .await
+            .expect("及格筛选");
+        assert_eq!(pass_total, 1);
+        assert_eq!(pass_rows[0].account, "A003");
+        assert!(pass_rows.iter().all(|r| r.is_pass == Some(true)));
+    }
+
+    #[tokio::test]
+    async fn question_stats_include_adhoc_question() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        let adhoc = radio_snapshot(None, 3000);
+        let bank = radio_snapshot(Some(7), 3000);
+        let essay = essay_snapshot(None, 2000);
+
+        let sheet = submitted_sheet(
+            &db,
+            e.id,
+            c1.id,
+            &[
+                (adhoc.clone(), Some(r#"["A"]"#)),
+                (bank.clone(), Some(r#"["A"]"#)),
+                (essay.clone(), Some(r#"["主观作答"]"#)),
+            ],
+        )
+        .await;
+        score_sheet(&db, sheet.id, "no_partial").await.expect("判分");
+        // 作答中答卷的作答不计入正确率。
+        sheet_with_status(
+            &db,
+            e.id,
+            c2.id,
+            SHEET_IN_PROGRESS,
+            &[(adhoc.clone(), Some(r#"["B"]"#))],
+        )
+        .await;
+
+        let rows = question_stats(&db, e.id).await.expect("题目正确率");
+        assert_eq!(rows.len(), 3, "两道客观题与一道主观题都进统计");
+        let adhoc_row = rows
+            .iter()
+            .find(|r| r.public_id == adhoc.public_id)
+            .expect("自建题（question_id 为空）必须进入统计");
+        assert_eq!(adhoc_row.answered, 1);
+        assert_eq!(adhoc_row.correct, 1);
+        assert_eq!(adhoc_row.rate, 1.0);
+        assert!(rows.iter().any(|r| r.public_id == bank.public_id));
+        let essay_row = rows
+            .iter()
+            .find(|r| r.public_id == essay.public_id)
+            .expect("主观题行也列出，仅不计正确率");
+        assert_eq!(essay_row.answered, 1);
+        assert_eq!(essay_row.correct, 0);
+    }
+
+    #[tokio::test]
+    async fn grade_by_question_batches_same_snapshot_public_id() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        // 随机抽题场景下同一道题在不同答卷里的快照 public_id 一致，可作为阅卷键。
+        let essay = essay_snapshot(Some(9), 2000);
+        let s1 = sheet_with_status(
+            &db,
+            e.id,
+            c1.id,
+            SHEET_PENDING,
+            &[(essay.clone(), Some(r#"["张三的作答"]"#))],
+        )
+        .await;
+        let s2 = sheet_with_status(
+            &db,
+            e.id,
+            c2.id,
+            SHEET_PENDING,
+            &[(essay.clone(), Some(r#"["李四的作答"]"#))],
+        )
+        .await;
+
+        let i1 = items_of(&db, s1.id).await.unwrap().remove(0);
+        let i2 = items_of(&db, s2.id).await.unwrap().remove(0);
+        assert_eq!(item_question_public_id(&i1).as_deref(), Some(essay.public_id.as_str()));
+        assert_eq!(
+            item_question_public_id(&i2).as_deref(),
+            Some(essay.public_id.as_str()),
+            "同一题在多份答卷的快照 public_id 一致"
+        );
+
+        let count = grade_items_batch(
+            &db,
+            vec![
+                (i1.public_id.clone(), 2000, Some("满分".to_owned())),
+                (i2.public_id.clone(), 1000, None),
+            ],
+            1,
+        )
+        .await
+        .expect("按题批量打分");
+        assert_eq!(count, 2);
+        let got1 = answer_sheet::Entity::find_by_id(s1.id).one(&db).await.unwrap().unwrap();
+        let got2 = answer_sheet::Entity::find_by_id(s2.id).one(&db).await.unwrap().unwrap();
+        assert_eq!(got1.subjective_score_x100, 2000);
+        assert_eq!(got1.status, SHEET_GRADED);
+        assert_eq!(got2.subjective_score_x100, 1000);
+        assert_eq!(got2.status, SHEET_GRADED);
     }
 }

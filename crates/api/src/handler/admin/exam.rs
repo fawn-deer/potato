@@ -48,13 +48,14 @@ pub async fn list_exams(
     let mut dtos = Vec::with_capacity(items.len());
     for e in items {
         let roster = repos::exam::count_candidates(&state.db, e.id).await?;
-        let submitted = repos::sheet::list_by_exam(&state.db, e.id)
-            .await?
-            .iter()
-            .filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS)
-            .count() as u64;
-        let pending = repos::sheet::grading_summary(&state.db, e.id).await?.pending;
-        dtos.push(exam_dto(e, roster, submitted, pending, &state.config.server.public_base_url));
+        let summary = repos::sheet::grading_summary(&state.db, e.id).await?;
+        dtos.push(exam_dto(
+            e,
+            roster,
+            summary.submitted,
+            summary.pending,
+            &state.config.server.public_base_url,
+        ));
     }
     Ok(Json(potato_types::ok(potato_types::Page::new(
         dtos,
@@ -180,13 +181,14 @@ pub async fn get_exam(
         .await?
         .ok_or_else(|| AppError::NotFound("考试不存在".into()))?;
     let roster = repos::exam::count_candidates(&state.db, id).await?;
-    let submitted = repos::sheet::list_by_exam(&state.db, id)
-        .await?
-        .iter()
-        .filter(|s| s.status != repos::sheet::SHEET_IN_PROGRESS)
-        .count() as u64;
-    let pending = repos::sheet::grading_summary(&state.db, id).await?.pending;
-    into_json(exam_dto(exam, roster, submitted, pending, &state.config.server.public_base_url))
+    let summary = repos::sheet::grading_summary(&state.db, id).await?;
+    into_json(exam_dto(
+        exam,
+        roster,
+        summary.submitted,
+        summary.pending,
+        &state.config.server.public_base_url,
+    ))
 }
 
 /// 全站考试统计卡片：参试人数、已交卷、待阅卷、及格率。
@@ -595,17 +597,20 @@ pub async fn grade_by_person(
     Path(id): Path<i32>,
     Json(body): Json<GradeByPersonRequest>,
 ) -> ApiResult<serde_json::Value> {
+    let candidate = repos::exam::find_candidate(&state.db, id, &body.account)
+        .await?
+        .ok_or_else(|| AppError::NotFound("考生不存在".into()))?;
+    let owner = repos::sheet::find_sheet(&state.db, id, candidate.id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("答卷不存在".into()))?;
+    if owner.status == repos::sheet::SHEET_IN_PROGRESS {
+        return Err(AppError::Conflict("该考生尚未交卷，无法阅卷".into()).into());
+    }
     let mut graded = 0;
     for score in &body.scores {
         let item = repos::sheet::find_item_by_public_id(&state.db, &score.item_public_id)
             .await?
             .ok_or_else(|| AppError::NotFound("答案项不存在".into()))?;
-        let candidate = repos::exam::find_candidate(&state.db, id, &body.account)
-            .await?
-            .ok_or_else(|| AppError::NotFound("考生不存在".into()))?;
-        let owner = repos::sheet::find_sheet(&state.db, id, candidate.id)
-            .await?
-            .ok_or_else(|| AppError::NotFound("答卷不存在".into()))?;
         if item.sheet_id != owner.id {
             return Err(AppError::NotFound("答案项不属于该考生".into()).into());
         }
@@ -623,7 +628,7 @@ pub async fn grade_by_person(
     into_json(serde_json::json!({ "graded": graded }))
 }
 
-/// 按题提交阅卷。
+/// 按题提交阅卷：question_id 为题目快照 public_id，对同一题的作答项批量落分。
 pub async fn grade_by_question(
     State(state): State<AppState>,
     admin: Admin,
@@ -638,13 +643,15 @@ pub async fn grade_by_question(
         let sheet = repos::sheet::find_sheet(&state.db, id, candidate.id)
             .await?
             .ok_or_else(|| AppError::NotFound("答卷不存在".into()))?;
+        if sheet.status == repos::sheet::SHEET_IN_PROGRESS {
+            return Err(AppError::Conflict("答卷尚未交卷，无法阅卷".into()).into());
+        }
         let items = repos::sheet::items_of(&state.db, sheet.id).await?;
         let item = items
             .into_iter()
             .find(|it| {
-                it.question_id
-                    .map(|qid| qid.to_string() == body.question_id)
-                    .unwrap_or(false)
+                // 主键为题目快照 public_id；历史脏数据快照缺失时才退化到答案项标识。
+                repos::sheet::item_question_public_id(it).as_deref() == Some(body.question_id.as_str())
                     || it.public_id == body.question_id
             })
             .ok_or_else(|| AppError::NotFound("该考生本题答案不存在".into()))?;
@@ -712,12 +719,15 @@ pub async fn sheet_detail(
             })
         })
         .collect();
+    // 未出分（待阅卷 / 作答中 / 判分失败）时不返回分数，前端显示「—」。
+    let graded = sheet.status == repos::sheet::SHEET_GRADED;
+    let score = |x100: i64| graded.then_some(x100 as f64 / 100.0);
     into_json(serde_json::json!({
         "account": candidate.account,
         "name": candidate.name,
-        "objective_score": sheet.objective_score_x100 as f64 / 100.0,
-        "subjective_score": sheet.subjective_score_x100 as f64 / 100.0,
-        "total_score": sheet.total_score_x100 as f64 / 100.0,
+        "objective_score": score(sheet.objective_score_x100),
+        "subjective_score": score(sheet.subjective_score_x100),
+        "total_score": score(sheet.total_score_x100),
         "status": sheet.status.as_str(),
         "submit_at": sheet.submit_at.clone(),
         "duration_seconds": duration_seconds,
@@ -827,13 +837,15 @@ pub async fn export_results(
         if r.sheet.status != repos::sheet::SHEET_GRADED {
             continue;
         }
+        // 未出分答卷已在上方过滤，此处分数缺失时退化为空字符串。
+        let cell = |v: Option<f64>| v.map(|v| format!("{v:.1}")).unwrap_or_default();
         csv.push_str(&format!(
-            "{},{},{:.1},{:.1},{:.1},{},{}\n",
+            "{},{},{},{},{},{},{}\n",
             r.candidate.name,
             r.candidate.account,
-            r.objective_score,
-            r.subjective_score,
-            r.total_score,
+            cell(r.objective_score),
+            cell(r.subjective_score),
+            cell(r.total_score),
             if r.is_pass.unwrap_or(false) { "是" } else { "否" },
             r.switch_count,
         ));
