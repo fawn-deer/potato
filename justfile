@@ -34,6 +34,10 @@ web-build:
 [doc("构建前端产物后编译后端（发布/首次构建用）")]
 release: web-build build
 
+[doc("构建多平台 release 包（linux/darwin/windows × amd64/arm64，输出到 dist/）")]
+dist:
+    ./scripts/package.sh
+
 [doc("删除 Rust 构建产物（target/）")]
 clean:
     cargo clean

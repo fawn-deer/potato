@@ -11,6 +11,7 @@
 | --- | --- |
 | `docs/考试系统需求文档.md` | 需求与实现文档（FR 编号、数据模型、风险） |
 | `docs/考试系统自研Spec-Rust.md` | Rust 实现规格（DDL / API / 流程 / 验收） |
+| `docs/运维手册.md` | 部署运维（启动检查、job 子命令、cron 兜底、健康检查、故障处理） |
 | `docs/考试系统原型.html` | 单文件可交互原型（后台 + 考生端 H5） |
 | `deploy/config.schema.json` | 配置文件 JSON Schema（结构校验、字段含义与默认值），由构建自动生成 |
 
@@ -28,6 +29,53 @@ just build
 一步完成（发布 / 首次构建推荐）：`just release`，等价于 `just web-build` 后再 `just build`。本地已构建过 `web/dist` 时，日常迭代只需 `just build`。
 
 Docker 镜像构建不受影响：`Dockerfile` 阶段 1（bun + Vite）先构建前端，再拷入阶段 2 与 Rust 一起编译。
+
+## 多平台发布
+
+发布包由 `scripts/package.sh` 生成（`just dist` 是它的封装），一次产出 6 个目标：
+
+| 平台标识 | Rust target | 归档 |
+| --- | --- | --- |
+| linux-amd64 | `x86_64-unknown-linux-musl` | `dist/potato-<version>-linux-amd64.tar.gz` |
+| linux-arm64 | `aarch64-unknown-linux-musl` | `dist/potato-<version>-linux-arm64.tar.gz` |
+| darwin-amd64 | `x86_64-apple-darwin` | `dist/potato-<version>-darwin-amd64.tar.gz` |
+| darwin-arm64 | `aarch64-apple-darwin` | `dist/potato-<version>-darwin-arm64.tar.gz` |
+| windows-amd64 | `x86_64-pc-windows-gnullvm` | `dist/potato-<version>-windows-amd64.zip` |
+| windows-arm64 | `aarch64-pc-windows-gnullvm` | `dist/potato-<version>-windows-arm64.zip` |
+
+前置工具链（macOS 上的交叉编译依赖 zig 作为链接器）：
+
+```bash
+brew install zig
+cargo install cargo-zigbuild
+rustup target add \
+  x86_64-unknown-linux-musl \
+  aarch64-unknown-linux-musl \
+  aarch64-apple-darwin \
+  x86_64-pc-windows-gnullvm \
+  aarch64-pc-windows-gnullvm
+```
+
+Homebrew 不可用或下载失败时，也可直接从 <https://ziglang.org/download/> 取对应平台的官方压缩包，解压后把 `zig` 放入 `PATH`；`rustup target add` 下载慢时可加 `RUSTUP_DIST_SERVER=https://mirrors.ustc.edu.cn/rust-static` 使用镜像。
+
+用法：
+
+```bash
+just dist              # 等价于 ./scripts/package.sh
+./scripts/package.sh aarch64-unknown-linux-musl   # 只打某个目标（可传平台标识，如 linux-arm64）
+```
+
+脚本会先确保 `web/dist` 存在（缺失时才在 `web/` 下执行 `bun run build`），再逐目标构建、打包并打印汇总表；缺少 zig / cargo-zigbuild / 对应 rust target 时只跳过该目标并提示安装命令，不影响其它目标。版本号优先取 `git describe --tags --always --dirty`（去掉前导 `v`），仓库无 tag 时用 workspace 版本。
+
+每个包解压后为同一层四个文件：`server`（Windows 为 `server.exe`）、`job`（`job.exe`）、`config.toml.example`、`README.txt`。`dist/` 已在 `.gitignore` 中，不纳入版本库。
+
+平台兼容性差异：
+
+- Linux 为 musl 静态链接，单文件拷过去即可运行，不依赖系统 glibc；
+- Windows 为 gnullvm（LLVM/MinGW 工具链），UCRT 由 Windows 10 及以上系统自带，目标机无需安装 VC++ 运行库；
+- macOS 为原生动态链接，需在对应架构的 macOS 上运行（arm64 包不能在 Intel 机器上跑）。
+
+Docker 镜像构建本次未改动，仍只产出单架构镜像（构建机架构），多架构发布暂只覆盖上表的二进制包。
 
 ## 运行配置
 
