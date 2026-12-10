@@ -274,7 +274,7 @@ td b{color:var(--ink);font-weight:600}
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 .exam-side{display:none}
 .nav-row{display:flex;gap:10px}
-.nav-btn{flex:0 0 auto;min-width:52px;font-size:16px;line-height:1.2}
+.nav-btn{flex:0 0 auto;min-width:52px;font-size:16px;line-height:1.2;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .nav-btn .lbl{display:none}
 .side-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow)}
 .side-clock{font-size:34px;font-weight:800;color:var(--brand);font-variant-numeric:tabular-nums;line-height:1.1;letter-spacing:-.5px}
