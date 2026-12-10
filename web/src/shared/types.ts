@@ -21,6 +21,20 @@ export const TYPE_LABEL: Record<string, string> = {
 export const DIFF_LABEL: Record<string, string> = {
   easy: '简单', medium: '中等', hard: '困难',
 };
+/** 答卷状态中文标签；未出分（pending_grading / score_failed）不得显示为「未及格」。 */
+export const SHEET_STATUS_LABEL: Record<string, string> = {
+  in_progress: '作答中',
+  submitted: '已交卷',
+  pending_grading: '待阅卷',
+  graded: '已出分',
+  score_failed: '判分异常',
+  archived: '已归档',
+};
+/** 交卷方式中文标签。 */
+export const SUBMIT_TYPE_LABEL: Record<string, string> = {
+  manual: '手动交卷',
+  timeout: '超时交卷',
+};
 
 /** 题型选项（后端 PublicOption / FrozenOption 的安全视图）。 */
 export interface OptionDTO {
@@ -292,24 +306,28 @@ export interface SheetDTO {
   account: string;
   /** 考生姓名。 */
   name: string;
-  /** 客观题得分，单位：分。 */
-  objective_score: number;
+  /** 客观题得分，单位：分；未出分（待阅卷 / 判分异常）时为空。 */
+  objective_score: number | null;
   /** 主观题得分，单位：分。 */
   subjective_score?: number | null;
   /** 总分，单位：分；待阅卷时为空。 */
   total_score?: number | null;
+  /** 是否及格；未出分时为空。 */
+  is_pass?: boolean | null;
   /** 答卷状态。 */
   status: SheetStatus;
-  /** 交卷时间，RFC3339 字符串。 */
-  submit_at: string;
+  /** 交卷时间，RFC3339 字符串；未交卷时为空。 */
+  submit_at?: string | null;
   /** 答题用时，单位：秒。 */
-  duration_seconds: number;
-  /** 交卷方式。 */
-  submit_type: SubmitType;
+  duration_seconds?: number;
+  /** 交卷方式；未交卷时为空。 */
+  submit_type?: SubmitType | null;
   /** 切屏次数。 */
   switches?: number;
+  /** 切屏次数（后端别名字段）。 */
+  switch_count?: number;
   /** 判分异常原因。 */
-  score_error?: string;
+  score_error?: string | null;
   /** 答卷对外 ULID。 */
   public_id?: string;
   /** 逐题作答项。 */
@@ -318,16 +336,24 @@ export interface SheetDTO {
 
 /** 按人阅卷列表行。 */
 export interface GradingPersonDTO extends SheetDTO {}
-/** 按题阅卷分组行。 */
+/** 按题阅卷分组行；`public_id` 是快照题目标识，也是按题提交时的 `question_id`。 */
 export interface GradingQuestionDTO {
-  /** 题目标识。 */
-  question_id: string;
+  /** 题目快照标识（字符串 ULID）；按题提交阅卷时作为 `question_id` 发送。 */
+  public_id: string;
+  /** 题库题标识；自建题为空、历史题库题为数字，**不可用于提交**。 */
+  question_id?: string | number | null;
   /** 题干。 */
   stem: string;
   /** 题目满分，单位：分。 */
   full_score: number;
+  /** 题目满分，单位：百分之一分（后端原始字段）。 */
+  score_x100?: number;
+  /** 题型。 */
+  qtype?: QuestionType;
   /** 待阅份数。 */
   pending_count: number;
+  /** 未评分份数（后端原始字段，等价于 pending_count）。 */
+  ungraded_count?: number;
   /** 待阅答卷条目。 */
   items: Array<GradingQuestionItemDTO>;
 }
@@ -341,14 +367,48 @@ export interface GradingQuestionItemDTO {
   answer: string;
   /** 作答项对外 ULID。 */
   item_public_id: string;
+  /** 该份作答所属答卷状态。 */
+  status?: SheetStatus;
 }
 
-/** 阅卷列表响应。 */
+/** 阅卷汇总。 */
+export interface GradingSummaryDTO {
+  /** 待阅卷份数（status=pending_grading）。 */
+  pending: number;
+  /** 已出分份数（status=graded）。 */
+  graded: number;
+  /** 已交卷份数（不含 in_progress）。 */
+  submitted: number;
+  /** 本场全部答卷数（含 in_progress）。 */
+  total: number;
+}
+
+/** 阅卷列表响应（按人）。 */
 export interface GradingDTO extends Page<GradingPersonDTO> {
-  /** 待阅、已阅、总份数汇总。 */
-  summary?: { pending: number; graded: number; total: number };
-  /** 按题视图的待阅分组。 */
-  questions?: GradingQuestionDTO[];
+  /** 待阅、已阅、已交卷、总份数汇总。 */
+  summary?: GradingSummaryDTO;
+}
+
+/** 阅卷列表响应（按题）。 */
+export interface GradingQuestionsDTO extends Page<GradingQuestionDTO> {
+  /** 待阅、已阅、已交卷、总份数汇总。 */
+  summary?: GradingSummaryDTO;
+}
+
+/** 按人提交阅卷的请求体；`score` 由 api 层换算成百分之一分。 */
+export interface PersonGradingPayload {
+  /** 考生账号。 */
+  account: string;
+  /** 打分条目。 */
+  scores: Array<{ item_public_id: string; score: number; comment?: string }>;
+}
+
+/** 按题提交阅卷的请求体；`question_id` 必须是分组 `public_id`。 */
+export interface QuestionGradingPayload {
+  /** 题目快照标识（`GradingQuestionDTO.public_id`），不是 `question_id`。 */
+  question_id: string;
+  /** 打分条目。 */
+  scores: Array<{ account: string; score: number; comment?: string }>;
 }
 
 /** 成绩列表行。 */
@@ -357,24 +417,24 @@ export interface ResultDTO {
   account: string;
   /** 考生姓名。 */
   name: string;
-  /** 客观题得分，单位：分。 */
-  objective_score: number;
+  /** 客观题得分，单位：分；未出分（待阅卷 / 判分异常）时为空。 */
+  objective_score: number | null;
   /** 主观题得分，单位：分。 */
   subjective_score?: number | null;
-  /** 总分，单位：分。 */
+  /** 总分，单位：分；未出分时为空。 */
   total_score?: number | null;
-  /** 是否及格。 */
+  /** 是否及格；未出分时为空（`?pass=fail` 不会包含这类行）。 */
   is_pass?: boolean | null;
   /** 及格线，单位：分。 */
   pass_score?: number;
   /** 切屏次数。 */
   switches?: number;
   /** 交卷时间。 */
-  submit_at: string;
+  submit_at?: string | null;
   /** 答卷状态。 */
   status: SheetStatus;
   /** 判分异常原因。 */
-  score_error?: string;
+  score_error?: string | null;
   /** 答卷对外 ULID。 */
   public_id?: string;
 }
@@ -402,6 +462,8 @@ export interface ResultStatsDTO {
 
 /** 题目正确率统计行。 */
 export interface QuestionStatDTO {
+  /** 题目快照标识，用作列表稳定 key。 */
+  public_id?: string;
   /** 题干。 */
   stem: string;
   /** 题型。 */

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {
   Alert, Button, Col, DatePicker, Form, Image, Input, InputNumber, Popconfirm, Row,
   Select, Space, Switch, Table, Upload,
@@ -9,8 +9,11 @@ import dayjs from 'dayjs';
 import { adminApi, downloadBlob } from '../shared/api';
 import type { ExamDTO, PaperDTO, Page as PageType, CandidateDTO, CopyableExamDTO } from '../shared/types';
 import { statusLabel, statusTone } from '../shared/types';
-import { fmtScore, dateOnly } from '../shared/format';
+import { fmtScore, fmtDateTime, fmtTimeRange } from '../shared/format';
 import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
+
+/** 答卷详情弹窗按需加载：复用阅卷页组件，同时避免把阅卷页打进管理端首屏包。 */
+const SheetDetailModal = lazy(() => import('./GradingPage').then(m => ({ default: m.SheetDetailModal })));
 
 const TYPE_LABEL: Record<string, string> = { radio: '单选题', multiple: '多选题', judge: '判断题', essay: '主观题' };
 const DIFF_LABEL: Record<string, string> = { easy: '简单', medium: '中等', hard: '困难' };
@@ -72,9 +75,11 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
     },
     { title: '场次', width: 130, render: (_: unknown, e: ExamRow) => sessionOf(e) },
     {
-      title: '进入时间', width: 200,
+      title: '进入时间', width: 285,
       render: (_: unknown, e: ExamRow) => (
-        <span className="mono">{dateOnly(e.earliest || e.earliest_enter_at)} ~ {(e.latest || e.latest_enter_at || '').slice(11, 16)}</span>
+        <span className="mono" style={{ whiteSpace: 'nowrap' }}>
+          {fmtTimeRange(e.earliest || e.earliest_enter_at, e.latest || e.latest_enter_at)}
+        </span>
       ),
     },
     { title: '时长', width: 90, render: (_: unknown, e: ExamRow) => `${e.duration ?? e.duration_minutes} 分钟` },
@@ -418,11 +423,23 @@ function rosterResultText(d: any): string | null {
   return `新增 ${d.inserted} 人，跳过 ${skipped} 人`;
 }
 
-/** 名单弹窗：手动添加 / Excel 导入 / 复制历史名单 / 移除 / 补考 / 跳阅卷 */
+/** 名单行状态：区分未参加 / 未交卷（in_progress）/ 待阅卷 / 已出分。 */
+type RosterState = 'absent' | 'in_progress' | 'pending' | 'graded';
+function rosterStateOf(c: CandidateDTO): RosterState {
+  const st = c.sheet_status;
+  if (!st) return c.has_sheet ? 'pending' : 'absent';
+  if (st === 'in_progress') return 'in_progress';
+  if (st === 'graded' || st === 'archived') return 'graded';
+  /** submitted / pending_grading / score_failed 等：已交卷但未出分。 */
+  return 'pending';
+}
+
+/** 名单弹窗：手动添加 / Excel 导入 / 复制历史名单 / 移除 / 补考 / 就地查看答卷 */
 function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose: () => void; onGotoGrading: () => void }) {
   const [list, setList] = useState<CandidateDTO[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [modal, setModal] = useState<{ kind: 'add' | 'import' | 'copy' } | null>(null);
+  const [sheetAcc, setSheetAcc] = useState<string | null>(null);
   useEffect(() => {
     adminApi.candidates(exam.id).run().then(setList).catch((e: any) => toast(e.message || '加载名单失败'));
   }, [exam.id, reloadKey]);
@@ -446,20 +463,28 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
     {
       title: '状态', width: 100,
       render: (_: unknown, c: CandidateDTO) => {
-        const has = c.has_sheet || c.sheet_status;
-        const graded = c.sheet_status === 'graded' || c.sheet_status === 'archived';
-        return !has ? <Pill tone="gray">未参加</Pill> : graded ? <Pill tone="ok">已出分</Pill> : <Pill tone="warn">待阅卷</Pill>;
+        const st = rosterStateOf(c);
+        if (st === 'absent') return <Pill tone="gray">未参加</Pill>;
+        if (st === 'in_progress') return <Pill tone="gray">未交卷</Pill>;
+        if (st === 'graded') return <Pill tone="ok">已出分</Pill>;
+        return <Pill tone="warn">待阅卷</Pill>;
       },
     },
     {
       title: '操作', width: 200,
       render: (_: unknown, c: CandidateDTO) => {
-        const has = c.has_sheet || c.sheet_status;
-        const graded = c.sheet_status === 'graded' || c.sheet_status === 'archived';
+        const st = rosterStateOf(c);
+        /** 只有已交卷的答卷才有可查看/可批阅的内容，未交卷一律不给入口。 */
+        const submitted = st === 'pending' || st === 'graded';
         return (
           <Space size={0} wrap>
-            {has && <Button type="link" size="small" onClick={onGotoGrading}>{graded ? '查看答卷' : '阅卷'}</Button>}
-            {has && (
+            {st === 'graded' && (
+              <Button type="link" size="small" onClick={() => setSheetAcc(c.account)}>查看答卷</Button>
+            )}
+            {st === 'pending' && (
+              <Button type="link" size="small" onClick={onGotoGrading}>阅卷</Button>
+            )}
+            {submitted && (
               <Popconfirm title="开放补考" okText="确认" cancelText="取消"
                 description={`确认作废 ${c.name} 的旧答卷并开放补考？`}
                 onConfirm={() => act(adminApi.retakeCandidate(exam.id, c.id).run(), '已开放补考，该考生可重新进入')}>
@@ -502,6 +527,11 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
       {modal?.kind === 'import' && <ImportRoster exam={exam} onClose={() => setModal(null)}
         onDone={(d) => act(Promise.resolve(d), '导入完成')} />}
       {modal?.kind === 'copy' && <CopyPicker exam={exam} onClose={() => setModal(null)} onCopied={(msg) => act(Promise.resolve(null), msg, false)} />}
+      {sheetAcc && (
+        <Suspense fallback={null}>
+          <SheetDetailModal exam={exam} account={sheetAcc} onClose={() => setSheetAcc(null)} />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -590,7 +620,7 @@ function CopyPicker({ exam, onClose, onCopied }: { exam: ExamDTO; onClose: () =>
   useEffect(() => { adminApi.copyableExams(exam.id).run().then(setList).catch(() => {}); }, [exam.id]);
   const columns: TableColumnsType<CopyableExamDTO> = [
     { title: '场次', width: 140, render: (_: unknown, x: CopyableExamDTO) => <b>{x.session_name}</b> },
-    { title: '开始时间', width: 160, render: (_: unknown, x: CopyableExamDTO) => <span className="mono">{dateOnly(x.earliest_enter_at)}</span> },
+    { title: '开始时间', width: 160, render: (_: unknown, x: CopyableExamDTO) => <span className="mono">{fmtDateTime(x.earliest_enter_at)}</span> },
     { title: '名单', width: 90, render: (_: unknown, x: CopyableExamDTO) => <span className="mono">{x.candidate_count} 人</span> },
     { title: '状态', width: 100, render: (_: unknown, x: CopyableExamDTO) => <Pill tone={statusTone(x.status)}>{statusLabel(x.status)}</Pill> },
     {

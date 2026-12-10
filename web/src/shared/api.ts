@@ -30,12 +30,29 @@ export function redirectAdminToLogin(): void {
   location.hash = '#/login';
 }
 
+/** 后端反序列化失败的英文原文特征（axum 的 422 纯文本响应）。 */
+const DESERIALIZE_HINT = /Failed to deserialize the JSON body|Failed to parse the JSON body|invalid type:|missing field/i;
+
 async function parseEnvelope<T>(res: Response): Promise<ApiEnvelope<T>> {
   const ct = res.headers.get('content-type') || '';
-  const body = ct.includes('json') ? await res.json() : await res.text();
+  let body: unknown;
+  if (ct.includes('json')) {
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+  } else {
+    body = await res.text();
+  }
   if (body && typeof body === 'object' && 'code' in body) return body as ApiEnvelope<T>;
+  const raw = typeof body === 'string' ? body : '';
+  // 请求体与后端结构不匹配时 axum 返回 422 + 英文原文，转成中文兜底文案，避免英文直出。
+  if (res.status === 422 || DESERIALIZE_HINT.test(raw)) {
+    throw new ApiError(42201, '提交的数据格式不正确，请刷新后重试');
+  }
   // 非标准响应（如网关错误页）按内部错误处理
-  throw new ApiError(50001, typeof body === 'string' ? body.slice(0, 120) : `HTTP ${res.status}`);
+  throw new ApiError(50001, raw ? raw.slice(0, 120) : `HTTP ${res.status}`);
 }
 
 function assertOk<T>(env: ApiEnvelope<T>, scope: 'admin' | 'exam'): T {
@@ -561,6 +578,48 @@ function scaleGradingScores(body: unknown): unknown {
   };
 }
 
+/** 后端阅卷汇总：`submitted` 为新增字段，旧版本可能缺失。 */
+interface RawGradingSummary {
+  pending?: number | null;
+  graded?: number | null;
+  submitted?: number | null;
+  total?: number | null;
+}
+
+/** 后端阅卷响应：按人为答卷行，按题为题目分组。 */
+interface RawGrading<T> extends Page<T> {
+  summary?: RawGradingSummary | null;
+  /** 兼容旧后端：按题视图曾把分组放在 questions 字段。 */
+  questions?: T[] | null;
+}
+
+/**
+ * 阅卷汇总归一化：`total` 含未交卷（in_progress），不能当「已交卷」用。
+ * 旧后端没有 `submitted` 时用 `graded + pending` 兜底，而不是退回 `total`。
+ */
+function mapGradingSummary(raw?: RawGradingSummary | null): import('./types').GradingSummaryDTO | undefined {
+  if (!raw) return undefined;
+  const graded = Number(raw.graded ?? 0);
+  const pending = Number(raw.pending ?? 0);
+  return {
+    graded,
+    pending,
+    submitted: raw.submitted == null ? graded + pending : Number(raw.submitted),
+    total: Number(raw.total ?? 0),
+  };
+}
+
+/** 把后端阅卷响应映射成按人 / 按题两种 DTO。 */
+function mapGrading<T>(d: RawGrading<T>, preferQuestions = false) {
+  return {
+    items: (preferQuestions ? d.questions ?? d.items : d.items) ?? [],
+    total: Number(d.total ?? 0),
+    page: Number(d.page ?? 1),
+    page_size: Number(d.page_size ?? 10),
+    summary: mapGradingSummary(d.summary),
+  };
+}
+
 /** 管理端接口集合。 */
 export const adminApi = {
   initStatus: () => wrap(() => request<{ initialized: boolean }>('GET', '/api/admin/init/status')),
@@ -705,10 +764,15 @@ export const adminApi = {
     })),
 
   grading: (examId: string | number, params: { mode: string; page: number; page_size: number; kw?: string }) => wrap(() =>
-    request<import('./types').GradingDTO>('GET', `/api/admin/exams/${examId}/grading` + qs(params))),
-  submitGradingSheet: (examId: string | number, body: unknown) => wrap(() =>
+    request<RawGrading<import('./types').GradingPersonDTO>>('GET', `/api/admin/exams/${examId}/grading` + qs(params))
+      .then(d => mapGrading(d))),
+  gradingQuestions: (examId: string | number, params: { page: number; page_size: number }) => wrap(() =>
+    request<RawGrading<import('./types').GradingQuestionDTO>>(
+      'GET', `/api/admin/exams/${examId}/grading` + qs({ ...params, mode: 'question' }),
+    ).then(d => mapGrading(d, true))),
+  submitGradingSheet: (examId: string | number, body: import('./types').PersonGradingPayload) => wrap(() =>
     request('POST', `/api/admin/exams/${examId}/grading/sheet`, scaleGradingScores(body))),
-  submitGradingQuestion: (examId: string | number, body: unknown) => wrap(() =>
+  submitGradingQuestion: (examId: string | number, body: import('./types').QuestionGradingPayload) => wrap(() =>
     request('POST', `/api/admin/exams/${examId}/grading/question`, scaleGradingScores(body))),
   sheet: (examId: string | number, account: string) => wrap(() =>
     request<import('./types').SheetDTO>('GET', `/api/admin/exams/${examId}/sheets/${encodeURIComponent(account)}`)),

@@ -3,9 +3,50 @@ import { Alert, Button, Input, Select, Space, Table } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { adminApi, downloadBlob } from '../shared/api';
-import type { ExamDTO, ResultsDTO, QuestionStatDTO, SheetDTO, ResultDTO } from '../shared/types';
-import { fmtScore, safeName } from '../shared/format';
+import type { ExamDTO, ResultsDTO, QuestionStatDTO, SheetDTO, ResultDTO, SheetStatus } from '../shared/types';
+import { SHEET_STATUS_LABEL, SUBMIT_TYPE_LABEL } from '../shared/types';
+import { fmtDateTime, fmtScore, safeName } from '../shared/format';
 import { Card, Empty, Modal, Pager, Pill, toast } from '../shared/ui';
+
+/** 及格线统一换算成「百分之一分」：与 is_pass / total_score×100 同单位比较。 */
+function passLineX100(exam: ExamDTO): number {
+  if (exam.pass != null) return Math.round(Number(exam.pass) * 100);
+  if (exam.pass_score_x100 != null) return Number(exam.pass_score_x100);
+  return 6000;
+}
+
+/** 行状态兜底：旧后端不返回 status 时按有无总分推断。 */
+function rowStatus(s: { status?: SheetStatus; total_score?: number | null }): SheetStatus {
+  return s.status ?? (s.total_score == null ? 'pending_grading' : 'graded');
+}
+
+/**
+ * 是否及格：优先按 status 展示。
+ * 未出分（pending_grading / score_failed）不得判成「未及格」，`total_score` 为空时也不参与比较。
+ */
+function PassPill({ status, total_score, is_pass, score_error, passX100 }: {
+  status?: SheetStatus;
+  total_score?: number | null;
+  is_pass?: boolean | null;
+  score_error?: string | null;
+  passX100: number;
+}) {
+  const st = rowStatus({ status, total_score });
+  if (st === 'score_failed' || score_error) return <Pill tone="bad">{SHEET_STATUS_LABEL.score_failed}</Pill>;
+  if (st !== 'graded') return <Pill tone={st === 'in_progress' ? 'gray' : 'warn'}>{SHEET_STATUS_LABEL[st] ?? '待阅卷'}</Pill>;
+  const pass = is_pass ?? (total_score == null ? null : Math.round(Number(total_score) * 100) >= passX100);
+  return pass == null ? <Pill tone="warn">待阅卷</Pill> : pass ? <Pill tone="ok">及格</Pill> : <Pill tone="bad">未及格</Pill>;
+}
+
+/** 答卷详情副标题：未交卷显示「未交卷」，时间/交卷方式缺失显示「—」。 */
+function sheetSubtitle(exam: ExamDTO, sheet: SheetDTO | null): string {
+  if (!sheet) return '';
+  const session = exam.session_name || exam.session || '';
+  if (sheet.status === 'in_progress') return [session, '未交卷'].filter(Boolean).join(' · ');
+  const at = fmtDateTime(sheet.submit_at ?? undefined, { withSeconds: true });
+  const type = sheet.submit_type ? SUBMIT_TYPE_LABEL[sheet.submit_type] ?? String(sheet.submit_type) : '—';
+  return [session, at, type].filter(Boolean).join(' · ');
+}
 
 export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void }) {
   const [page, setPage] = useState(1), [size, setSize] = useState(10);
@@ -23,7 +64,7 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
     adminApi.questionStats(exam.id).run().then(setQstats).catch(() => {});
   }, [exam.id, reloadKey]);
 
-  const passLine = exam.pass ?? exam.pass_score_x100 ?? 60;
+  const passX100 = passLineX100(exam);
   const stats = data?.stats;
   function exportCsv() {
     adminApi.exportResults(exam.id).run()
@@ -38,16 +79,13 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
     { title: '姓名', width: 110, render: (_: unknown, s: ResultDTO) => <b>{s.name}</b> },
     { title: '账号', width: 120, render: (_: unknown, s: ResultDTO) => <span className="mono">{s.account}</span> },
     { title: '客观题', width: 85, render: (_: unknown, s: ResultDTO) => <span className="mono">{fmtScore(s.objective_score)}</span> },
-    { title: '主观题', width: 85, render: (_: unknown, s: ResultDTO) => <span className="mono">{s.subjective_score == null ? '—' : fmtScore(s.subjective_score)}</span> },
-    { title: '总分', width: 85, render: (_: unknown, s: ResultDTO) => <b className="mono">{s.total_score == null ? '—' : fmtScore(s.total_score)}</b> },
+    { title: '主观题', width: 85, render: (_: unknown, s: ResultDTO) => <span className="mono">{fmtScore(s.subjective_score)}</span> },
+    { title: '总分', width: 85, render: (_: unknown, s: ResultDTO) => <b className="mono">{fmtScore(s.total_score)}</b> },
     {
       title: '是否及格', width: 100,
-      render: (_: unknown, s: ResultDTO) => {
-        const isPass = s.is_pass ?? (s.total_score == null ? null : s.total_score >= passLine);
-        return s.score_error
-          ? <Pill tone="bad">判分异常</Pill>
-          : isPass == null ? <Pill tone="warn">待阅卷</Pill> : isPass ? <Pill tone="ok">及格</Pill> : <Pill tone="bad">未及格</Pill>;
-      },
+      render: (_: unknown, s: ResultDTO) => (
+        <PassPill status={s.status} total_score={s.total_score} is_pass={s.is_pass} score_error={s.score_error} passX100={passX100} />
+      ),
     },
     {
       title: '切屏', width: 85,
@@ -86,7 +124,7 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
       </Space>
     </div>
     <div className="cards">
-      <Card k="平均分" v={stats ? fmtScore(stats.avg) : '—'} />
+      <Card k="平均分" v={stats && stats.graded ? fmtScore(stats.avg) : '—'} />
       <Card k="最高 / 最低" v={stats && stats.graded ? <>{fmtScore(stats.max)}<small>/ {fmtScore(stats.min)}</small></> : '—'} />
       <Card k="及格人数" v={<>{stats?.passed ?? 0}<small>人</small></>} />
       <Card k="待阅卷" v={<>{stats?.pending ?? 0}<small>份</small></>} />
@@ -121,7 +159,7 @@ export function ResultPage({ exam, onBack }: { exam: ExamDTO; onBack: () => void
     <div className="panel">
       <div className="panel-head"><b>题目正确率</b><span className="muted" style={{ fontSize: 12.5 }}>仅统计本场，按作答次数排序，主观题不计正确率</span></div>
       <Table<QuestionStatDTO>
-        rowKey={(r: QuestionStatDTO) => `${r.type}-${r.stem}`}
+        rowKey={(r: QuestionStatDTO) => r.public_id || `${r.type}-${r.stem}`}
         size="middle"
         dataSource={qstats}
         columns={statColumns}
@@ -140,20 +178,21 @@ function confirmRescore(publicId: string, refresh: () => void) {
 function SheetDetailModal({ exam, account, onClose }: { exam: ExamDTO; account: string; onClose: () => void }) {
   const [sheet, setSheet] = useState<SheetDTO | null>(null);
   useEffect(() => { adminApi.sheet(exam.id, account).run().then(setSheet).catch((e: any) => toast(e.message || '加载答卷失败')); }, [exam.id, account]);
-  return <Modal wide title={`答卷详情 · ${sheet?.name || account}`} subtitle={sheet ? `${exam.session_name || exam.session} · ${sheet.submit_at} · ${sheet.submit_type}` : ''} onClose={onClose}
+  return <Modal wide title={`答卷详情 · ${sheet?.name || account}`} subtitle={sheetSubtitle(exam, sheet)} onClose={onClose}
     footer={<Button onClick={onClose}>关闭</Button>}>
     {!sheet ? <Empty>加载中…</Empty> : <>
       {sheet.score_error && <Alert style={{ marginBottom: 12 }} type="error" showIcon title={`判分异常：${sheet.score_error}`} />}
       {(sheet.items || []).map((q, i) => {
         const ans = Array.isArray(q.answer) ? q.answer.join('、') : String(q.answer || '—');
         return <div key={q.item_public_id || i} style={{ padding: '10px 0', borderBottom: '1px solid #f0f3f8', fontSize: 13.5 }}>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>第 {i + 1} 题 · {q.type || q.qtype} · {q.score} 分</div>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>第 {i + 1} 题 · {q.type || q.qtype} · {fmtScore(q.score)} 分</div>
           <div>{q.stem}</div>
           <div style={{ marginTop: 6, color: '#5b6577' }}>作答：{ans}</div>
         </div>;
       })}
-      <div style={{ marginTop: 14, fontSize: 13.5 }}>
-        客观题 <b>{fmtScore(sheet.objective_score)}</b> 分 · 主观题 <b>{sheet.subjective_score == null ? '—' : fmtScore(sheet.subjective_score)}</b> 分 · 总分 <b>{sheet.total_score == null ? '—' : fmtScore(sheet.total_score)}</b> 分
+      <div style={{ marginTop: 14, fontSize: 13.5, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <PassPill status={sheet.status} total_score={sheet.total_score} is_pass={sheet.is_pass} score_error={sheet.score_error} passX100={passLineX100(exam)} />
+        <span>客观题 <b>{fmtScore(sheet.objective_score)}</b> 分 · 主观题 <b>{fmtScore(sheet.subjective_score)}</b> 分 · 总分 <b>{fmtScore(sheet.total_score)}</b> 分</span>
       </div>
     </>}
   </Modal>;

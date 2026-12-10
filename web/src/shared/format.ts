@@ -24,4 +24,39 @@ export function esc(s: unknown): string {
   return String(s == null ? '' : s);
 }
 export function safeName(s: string): string { return s.replace(/[\\/:*?"<>|]/g, ''); }
-export function dateOnly(s?: string): string { return (s || '').replace('T', ' ').slice(0, 16); }
+/** 解析后端 RFC3339 时间字符串；空值或非法时间返回 null。 */
+function parseDate(s?: string | null): Date | null {
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+function ymd(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function hm(d: Date): string {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function hms(d: Date): string {
+  return `${hm(d)}:${pad(d.getSeconds())}`;
+}
+/** 按浏览器本地时区格式化为 `YYYY-MM-DD HH:mm`（withSeconds 时带秒）；空值/非法值返回 `—`。 */
+export function fmtDateTime(s?: string, opts?: { withSeconds?: boolean }): string {
+  const d = parseDate(s);
+  if (!d) return '—';
+  return `${ymd(d)} ${opts?.withSeconds ? hms(d) : hm(d)}`;
+}
+/** 按浏览器本地时区格式化为 `YYYY-MM-DD`；空值/非法值返回 `—`。 */
+export function fmtDate(s?: string): string {
+  const d = parseDate(s);
+  return d ? ymd(d) : '—';
+}
+/** 时间区间：同一天时右侧省略日期，跨天时两端都带日期；任一端缺失返回 `—`。 */
+export function fmtTimeRange(start?: string, end?: string): string {
+  const a = parseDate(start), b = parseDate(end);
+  if (!a || !b) return '—';
+  const left = `${ymd(a)} ${hm(a)}`;
+  const sameDay = a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  return sameDay ? `${left} ~ ${hm(b)}` : `${left} ~ ${ymd(b)} ${hm(b)}`;
+}
+/** 兼容旧名：`日期 + 时间` 语义，等价于 fmtDateTime（本地时区）。空值返回 `—`。 */
+export function dateOnly(s?: string): string { return fmtDateTime(s); }
