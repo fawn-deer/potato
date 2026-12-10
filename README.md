@@ -63,6 +63,8 @@ cluster 下用 SQLite 或没配 Redis 会直接拒绝启动，不降级。standa
 
 镜像 `potato:latest` 由根目录 `Dockerfile` 多阶段构建（bun 构建前端 → rust musl 静态编译 → alpine 运行），内含 `server` 与 `job`。默认使用镜像内置配置：standalone + SQLite，库文件在 `/app/data/exam.db`。
 
+运行基础镜像固定使用 Alpine：后端是 musl 全静态二进制，不依赖发行版 libc；Alpine 自带 busybox，`docker exec` 排障与基于 `/readyz` 的健康检查都能直接工作。曾评估 distroless（`static-debian12`）：基础层只小约 7 MB，而 `:debug` 变体也没有 `/bin/sh`（`RUN` 与 shell 形式健康检查不可用）、默认用户为 root，运维成本大于收益，因此不采用。
+
 默认形态只有 `app` 一个容器，不依赖数据库/Redis：
 
 ```bash
