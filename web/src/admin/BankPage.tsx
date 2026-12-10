@@ -4,7 +4,8 @@ import {
   Select, Space, Table, Tag, Typography, Upload, type TableColumnsType,
 } from 'antd';
 import {
-  DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, SearchOutlined, UploadOutlined,
+  DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, PlusOutlined, SearchOutlined,
+  UploadOutlined, UpOutlined,
 } from '@ant-design/icons';
 import { adminApi, downloadBlob, downloadCsv } from '../shared/api';
 import type { BankDTO, QuestionDTO, Page as PageType, OptionDTO, QuestionType, Difficulty } from '../shared/types';
@@ -33,6 +34,8 @@ export function BankPage() {
   const [reloadKey, setReloadKey] = useState(0);
   // 题目多选暂存区：key 为 String(q.id)，value 保留题目用于跨页展示题干
   const [selected, setSelected] = useState<Map<string, QuestionDTO>>(new Map());
+  // 暂存区默认展开；清空后整体隐藏，再次选择时沿用当前展开/收起状态
+  const [stagingOpen, setStagingOpen] = useState(true);
   const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const refresh = () => setReloadKey(k => k + 1);
@@ -262,15 +265,28 @@ export function BankPage() {
                 padding: '8px 10px', background: '#fafbfd', border: '1px solid #eef1f6',
                 borderRadius: 8, marginBottom: 10,
               }}>
-                <Space wrap size={6} align="center">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <Text type="secondary" style={{ fontSize: 12.5 }}>暂存区：已选 {selected.size} 道</Text>
-                  {Array.from(selected.entries()).map(([id, q]) => (
-                    <Tag key={id} closable onClose={() => removeSelected(id)}>
-                      {(q.stem || `#${id}`).slice(0, 20)}{(q.stem || '').length > 20 ? '…' : ''}
-                    </Tag>
-                  ))}
-                  <Button type="link" size="small" onClick={() => setSelected(new Map())}>清空</Button>
-                </Space>
+                  <Space size={4}>
+                    <Button
+                      type="link" size="small"
+                      icon={stagingOpen ? <UpOutlined /> : <DownOutlined />}
+                      onClick={() => setStagingOpen(v => !v)}
+                    >
+                      {stagingOpen ? '收起' : '展开'}
+                    </Button>
+                    <Button type="link" size="small" onClick={() => setSelected(new Map())}>清空</Button>
+                  </Space>
+                </div>
+                {stagingOpen && (
+                  <Space wrap size={6} align="center" style={{ marginTop: 6 }}>
+                    {Array.from(selected.entries()).map(([id, q]) => (
+                      <Tag key={id} closable onClose={() => removeSelected(id)}>
+                        {(q.stem || `#${id}`).slice(0, 20)}{(q.stem || '').length > 20 ? '…' : ''}
+                      </Tag>
+                    ))}
+                  </Space>
+                )}
               </div>
             )}
 
