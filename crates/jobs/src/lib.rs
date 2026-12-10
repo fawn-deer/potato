@@ -13,16 +13,32 @@ use tokio::task::JoinHandle;
 
 /// 每轮调度的间隔。
 pub const DEFAULT_ROUND_INTERVAL: Duration = Duration::from_secs(60);
-/// 租约锁的有效期。
-pub const DEFAULT_LEASE_TTL: Duration = Duration::from_secs(60);
+/// 租约锁的有效期，与存储层的判分锁 TTL 保持一致（来源：`potato_store::JOB_LOCK_TTL`）。
+pub const DEFAULT_LEASE_TTL: Duration = potato_store::JOB_LOCK_TTL;
 /// 租约续期间隔。
 pub const DEFAULT_RENEW_INTERVAL: Duration = Duration::from_secs(20);
-/// 默认租约锁名称。
+/// 默认（也是唯一）的租约锁名称；`job` CLI 与进程内调度器共用同一把锁。
 pub const DEFAULT_LOCK_NAME: &str = "exam-ticker";
-/// 状态推进阶段使用的锁名称。
-pub const LOCK_NAME_ADVANCE: &str = "advance-exam";
-/// 超时结算阶段使用的锁名称。
-pub const LOCK_NAME_SETTLE: &str = "settle-expired";
+
+/// 单个阶段的结构化执行计数：逐条隔离，单条失败不影响其余条目。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StageReport {
+    /// 成功处理的条数。
+    pub ok: u64,
+    /// 因前置条件不满足而跳过的条数。
+    pub skipped: u64,
+    /// 处理失败并已记录日志的条数。
+    pub failed: u64,
+}
+
+impl StageReport {
+    /// 累加另一份计数。
+    pub fn merge(&mut self, other: Self) {
+        self.ok += other.ok;
+        self.skipped += other.skipped;
+        self.failed += other.failed;
+    }
+}
 
 /// 调度器依赖的业务动作。实现方负责条件更新。
 #[async_trait]
@@ -34,12 +50,20 @@ pub trait JobContext: Send + Sync + 'static {
     /// 释放租约锁；键不存在或持有者不匹配时不报错。
     async fn release_lock(&self, key: &str, token: &[u8]) -> AppResult<()>;
 
-    /// 推进到进入时间的考试状态，返回受影响行数。
-    async fn advance_published(&self) -> AppResult<u64>;
-    /// 结算超时的答卷，返回受影响行数。
-    async fn settle_expired(&self) -> AppResult<u64>;
-    /// 处理待判分的答卷，返回处理数量。
-    async fn score_pending(&self) -> AppResult<u64>;
+    /// 推进到进入时间的考试状态，返回各条的成败计数。
+    async fn advance_published(&self) -> AppResult<StageReport>;
+    /// 结算超时的答卷，返回各条的成败计数。
+    async fn settle_expired(&self) -> AppResult<StageReport>;
+    /// 处理待判分的答卷，返回各条的成败计数。
+    async fn score_pending(&self) -> AppResult<StageReport>;
+
+    /// 执行期间的租约是否已丢失；实现方未提供时视为未丢失。
+    fn lease_lost(&self) -> bool {
+        false
+    }
+
+    /// 由调度器心跳在续期失败时调用，用于通知阶段循环尽快收尾。
+    fn mark_lease_lost(&self) {}
 }
 
 /// 调度器配置。
@@ -73,12 +97,18 @@ pub struct RoundOutcome {
     pub ran: bool,
     /// 本轮是否因租约续期失败而中止。
     pub aborted: bool,
-    /// 状态推进阶段受影响的行数。
+    /// 状态推进阶段推进成功（真实受影响行数）的条数。
     pub advance_count: u64,
-    /// 超时结算阶段受影响的行数。
+    /// 状态推进阶段失败并被逐条隔离的条数。
+    pub advance_failed: u64,
+    /// 超时结算阶段成功结算的条数。
     pub settle_count: u64,
-    /// 判分阶段处理的答卷数。
+    /// 超时结算阶段失败并被逐条隔离的条数。
+    pub settle_failed: u64,
+    /// 判分阶段成功判分的答卷数。
     pub score_count: u64,
+    /// 判分阶段失败并被逐条隔离的答卷数。
+    pub score_failed: u64,
     /// 本轮开始执行的时刻；未抢到锁时为 `None`。
     pub started_at: Option<DateTime<Utc>>,
 }
@@ -125,7 +155,9 @@ impl<C: JobContext> Lease<C> {
                 tokio::time::sleep(renew_interval).await;
                 let ok = matches!(hb_ctx.renew_lock(&hb_key, &hb_token, ttl).await, Ok(true));
                 if !ok {
+                    // 续期失败：置位共享标志，让正在执行的阶段循环在下一次检查时收尾。
                     hb_lost.store(true, Ordering::SeqCst);
+                    hb_ctx.mark_lease_lost();
                     break;
                 }
             }
@@ -229,11 +261,17 @@ impl<C: JobContext> JobScheduler<C> {
         }
 
         check_lease!();
-        outcome.advance_count = self.ctx.advance_published().await?;
+        let advance = self.ctx.advance_published().await?;
+        outcome.advance_count = advance.ok;
+        outcome.advance_failed = advance.failed;
         check_lease!();
-        outcome.settle_count = self.ctx.settle_expired().await?;
+        let settle = self.ctx.settle_expired().await?;
+        outcome.settle_count = settle.ok;
+        outcome.settle_failed = settle.failed;
         check_lease!();
-        outcome.score_count = self.ctx.score_pending().await?;
+        let score = self.ctx.score_pending().await?;
+        outcome.score_count = score.ok;
+        outcome.score_failed = score.failed;
         check_lease!();
 
         lease.release().await;
@@ -252,6 +290,7 @@ mod tests {
         acquire_ok: Mutex<Option<bool>>,
         renew_ok: Mutex<Option<bool>>,
         phase_delay: Duration,
+        lease_marked: AtomicBool,
     }
 
     impl MockContext {
@@ -265,12 +304,7 @@ mod tests {
 
     #[async_trait]
     impl JobContext for MockContext {
-        async fn acquire_lock(
-            &self,
-            _key: &str,
-            _token: &[u8],
-            _ttl: Duration,
-        ) -> AppResult<bool> {
+        async fn acquire_lock(&self, _key: &str, _token: &[u8], _ttl: Duration) -> AppResult<bool> {
             self.log("acquire");
             Ok(self.acquire_ok.lock().unwrap().unwrap_or(true))
         }
@@ -283,18 +317,36 @@ mod tests {
             self.log("release");
             Ok(())
         }
-        async fn advance_published(&self) -> AppResult<u64> {
+        async fn advance_published(&self) -> AppResult<StageReport> {
             self.log("advance");
             tokio::time::sleep(self.phase_delay).await;
-            Ok(1)
+            Ok(StageReport {
+                ok: 1,
+                ..Default::default()
+            })
         }
-        async fn settle_expired(&self) -> AppResult<u64> {
+        async fn settle_expired(&self) -> AppResult<StageReport> {
             self.log("settle");
-            Ok(2)
+            Ok(StageReport {
+                ok: 2,
+                ..Default::default()
+            })
         }
-        async fn score_pending(&self) -> AppResult<u64> {
+        async fn score_pending(&self) -> AppResult<StageReport> {
             self.log("score");
-            Ok(3)
+            Ok(StageReport {
+                ok: 3,
+                failed: 1,
+                ..Default::default()
+            })
+        }
+
+        fn lease_lost(&self) -> bool {
+            self.lease_marked.load(Ordering::SeqCst)
+        }
+
+        fn mark_lease_lost(&self) {
+            self.lease_marked.store(true, Ordering::SeqCst);
         }
     }
 
@@ -303,15 +355,14 @@ mod tests {
             round_interval: Duration::from_secs(60),
             lease_ttl: Duration::from_secs(60),
             renew_interval,
-            lock_name: "advance-exam".to_owned(),
+            lock_name: DEFAULT_LOCK_NAME.to_owned(),
         }
     }
 
     #[tokio::test]
     async fn three_rounds_call_phases_in_order() {
         let ctx = Arc::new(MockContext::default());
-        let scheduler =
-            JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
+        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
         for _ in 0..3 {
             let outcome = scheduler.run_once().await.unwrap();
             assert!(outcome.ran);
@@ -319,6 +370,7 @@ mod tests {
             assert_eq!(outcome.advance_count, 1);
             assert_eq!(outcome.settle_count, 2);
             assert_eq!(outcome.score_count, 3);
+            assert_eq!(outcome.score_failed, 1, "失败数与成功数分开计数");
         }
         assert_eq!(
             ctx.events(),
@@ -333,10 +385,7 @@ mod tests {
             ..Default::default()
         });
         *ctx.renew_ok.lock().unwrap() = Some(false);
-        let scheduler = JobScheduler::with_config(
-            ctx.clone(),
-            config(Duration::from_millis(10)),
-        );
+        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_millis(10)));
         let outcome = scheduler.run_once().await.unwrap();
         assert!(outcome.ran);
         assert!(outcome.aborted);
@@ -348,14 +397,14 @@ mod tests {
         assert!(events.contains(&"release".to_owned()));
         assert!(!events.contains(&"settle".to_owned()));
         assert!(!events.contains(&"score".to_owned()));
+        assert!(ctx.lease_lost(), "心跳续期失败应通知上下文租约已丢失");
     }
 
     #[tokio::test]
     async fn lock_contention_skips_all_phases() {
         let ctx = Arc::new(MockContext::default());
         *ctx.acquire_ok.lock().unwrap() = Some(false);
-        let scheduler =
-            JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
+        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_secs(60)));
         let outcome = scheduler.run_once().await.unwrap();
         assert!(!outcome.ran);
         assert!(!outcome.aborted);
@@ -368,8 +417,7 @@ mod tests {
             phase_delay: Duration::from_millis(40),
             ..Default::default()
         });
-        let scheduler =
-            JobScheduler::with_config(ctx.clone(), config(Duration::from_millis(10)));
+        let scheduler = JobScheduler::with_config(ctx.clone(), config(Duration::from_millis(10)));
         let outcome = scheduler.run_once().await.unwrap();
         assert!(outcome.ran);
         assert!(!outcome.aborted);
@@ -382,7 +430,68 @@ mod tests {
     fn key_helpers_and_defaults() {
         assert_eq!(job_lock_key("exam-ticker"), "job:lock:exam-ticker");
         assert_eq!(DEFAULT_ROUND_INTERVAL, Duration::from_secs(60));
-        assert_eq!(DEFAULT_LEASE_TTL, Duration::from_secs(60));
+        assert_eq!(DEFAULT_LEASE_TTL, potato_store::JOB_LOCK_TTL);
         assert_eq!(DEFAULT_RENEW_INTERVAL, Duration::from_secs(20));
+        assert_eq!(job_lock_key(DEFAULT_LOCK_NAME), "job:lock:exam-ticker");
+    }
+
+    #[test]
+    fn stage_report_merges_counts() {
+        let mut report = StageReport {
+            ok: 2,
+            skipped: 1,
+            failed: 0,
+        };
+        report.merge(StageReport {
+            ok: 3,
+            skipped: 0,
+            failed: 4,
+        });
+        assert_eq!(
+            report,
+            StageReport {
+                ok: 5,
+                skipped: 1,
+                failed: 4
+            }
+        );
+        assert_eq!(
+            StageReport::default(),
+            StageReport {
+                ok: 0,
+                skipped: 0,
+                failed: 0
+            }
+        );
+    }
+
+    #[test]
+    fn lease_lost_defaults_to_false() {
+        // 未提供实现的上下文默认认为自己从未丢失租约，阶段循环不会提前退出。
+        struct Bare;
+        #[async_trait]
+        impl JobContext for Bare {
+            async fn acquire_lock(&self, _k: &str, _t: &[u8], _d: Duration) -> AppResult<bool> {
+                Ok(true)
+            }
+            async fn renew_lock(&self, _k: &str, _t: &[u8], _d: Duration) -> AppResult<bool> {
+                Ok(true)
+            }
+            async fn release_lock(&self, _k: &str, _t: &[u8]) -> AppResult<()> {
+                Ok(())
+            }
+            async fn advance_published(&self) -> AppResult<StageReport> {
+                Ok(StageReport::default())
+            }
+            async fn settle_expired(&self) -> AppResult<StageReport> {
+                Ok(StageReport::default())
+            }
+            async fn score_pending(&self) -> AppResult<StageReport> {
+                Ok(StageReport::default())
+            }
+        }
+        assert!(!Bare.lease_lost());
+        Bare.mark_lease_lost();
+        assert!(!Bare.lease_lost(), "默认 mark_lease_lost 不改变状态");
     }
 }

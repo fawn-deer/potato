@@ -1,5 +1,6 @@
 //! 路由注册。
 
+use axum::extract::State;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
@@ -17,6 +18,30 @@ pub struct HealthDto {
     pub status: crate::dto::HealthStatusDto,
 }
 
+/// 就绪探针里的判分队列快照。
+#[derive(Debug, serde::Serialize)]
+pub struct QueueDto {
+    /// 当前排队条目数。
+    pub len: usize,
+    /// 队列容量。
+    pub capacity: usize,
+    /// 累计丢弃条目数。
+    pub dropped: u64,
+    /// 接收端是否已关闭。
+    pub closed: bool,
+}
+
+/// 就绪探针响应：只暴露状态与计数，不泄露连接串。
+#[derive(Debug, serde::Serialize)]
+pub struct ReadyDto {
+    /// `ok` 表示全部依赖可用；`degraded` 表示有依赖不可用。
+    pub status: &'static str,
+    /// 判分队列统计。
+    pub queue: QueueDto,
+    /// 数据库连通性。
+    pub db: &'static str,
+}
+
 /// 存活探针。
 pub async fn healthz() -> ApiResult<HealthDto> {
     into_json(HealthDto {
@@ -24,15 +49,21 @@ pub async fn healthz() -> ApiResult<HealthDto> {
     })
 }
 
-/// 就绪探针：检查数据库连通性。
-pub async fn readyz(State(state): State<AppState>) -> ApiResult<HealthDto> {
-    potato_db::repos::check_connection(&state.db).await.map_err(|e| crate::error::ApiError::from(e))?;
-    into_json(HealthDto {
-        status: crate::dto::HealthStatusDto::Ok,
+/// 就绪探针：数据库连通性 + 判分队列统计。
+pub async fn readyz(State(state): State<AppState>) -> ApiResult<ReadyDto> {
+    let db_ok = potato_db::repos::check_connection(&state.db).await.is_ok();
+    let stats = state.queue.stats();
+    into_json(ReadyDto {
+        status: if db_ok { "ok" } else { "degraded" },
+        queue: QueueDto {
+            len: stats.len,
+            capacity: stats.capacity,
+            dropped: stats.dropped,
+            closed: stats.closed,
+        },
+        db: if db_ok { "ok" } else { "error" },
     })
 }
-
-use axum::extract::State;
 
 /// 构建完整应用路由。
 pub fn app_router(state: AppState) -> Router {
@@ -44,7 +75,10 @@ pub fn app_router(state: AppState) -> Router {
     let admin_protected = Router::new()
         .route("/auth/logout", post(admin_general::logout))
         .route("/me", get(admin_general::me))
-        .route("/banks", get(admin_general::list_banks).post(admin_general::create_bank))
+        .route(
+            "/banks",
+            get(admin_general::list_banks).post(admin_general::create_bank),
+        )
         .route(
             "/banks/{id}",
             put(admin_general::update_bank).delete(admin_general::delete_bank),
@@ -60,7 +94,10 @@ pub fn app_router(state: AppState) -> Router {
         .route("/questions/import", post(admin_general::import_questions))
         .route("/questions/export", get(admin_general::export_questions))
         .route("/questions/template", get(admin_general::question_template))
-        .route("/papers", get(admin_paper::list_papers).post(admin_paper::create_paper))
+        .route(
+            "/papers",
+            get(admin_paper::list_papers).post(admin_paper::create_paper),
+        )
         .route(
             "/papers/{id}",
             get(admin_paper::get_paper)
@@ -69,8 +106,14 @@ pub fn app_router(state: AppState) -> Router {
         )
         .route("/papers/{id}/copy", post(admin_paper::copy_paper))
         .route("/papers/{id}/check", post(admin_paper::check_paper))
-        .route("/papers/{id}/preview", post(admin_paper::preview_paper_paper))
-        .route("/exams", get(admin_exam::list_exams).post(admin_exam::create_exam))
+        .route(
+            "/papers/{id}/preview",
+            post(admin_paper::preview_paper_paper),
+        )
+        .route(
+            "/exams",
+            get(admin_exam::list_exams).post(admin_exam::create_exam),
+        )
         .route("/exams/stats", get(admin_exam::exam_stats))
         .route(
             "/exams/{id}",
@@ -119,16 +162,28 @@ pub fn app_router(state: AppState) -> Router {
             "/exams/{id}/grading/question",
             post(admin_exam::grade_by_question),
         )
-        .route("/exams/{id}/sheets/{account}", get(admin_exam::sheet_detail))
+        .route(
+            "/exams/{id}/sheets/{account}",
+            get(admin_exam::sheet_detail),
+        )
         .route("/exams/{id}/results", get(admin_exam::results))
-        .route("/exams/{id}/results/export", get(admin_exam::export_results))
+        .route(
+            "/exams/{id}/results/export",
+            get(admin_exam::export_results),
+        )
         .route("/exams/{id}/results/stats", get(admin_exam::result_stats))
         .route(
             "/exams/{id}/results/question-stats",
             get(admin_exam::question_stats),
         )
-        .route("/sheets/{public_id}/rescore", post(admin_exam::rescore_sheet))
-        .route("/settings", get(admin_general::get_settings).put(admin_general::put_settings))
+        .route(
+            "/sheets/{public_id}/rescore",
+            post(admin_exam::rescore_sheet),
+        )
+        .route(
+            "/settings",
+            get(admin_general::get_settings).put(admin_general::put_settings),
+        )
         .route(
             "/admins",
             get(admin_general::list_admins).post(admin_general::create_admin),
@@ -178,10 +233,14 @@ pub fn app_router(state: AppState) -> Router {
 }
 
 /// 未匹配路由：API 路径返回 JSON 错误，其余路径返回前端入口页。
-pub async fn fallback(uri: axum::http::Uri, method: axum::http::Method) -> axum::response::Response {
+pub async fn fallback(
+    uri: axum::http::Uri,
+    method: axum::http::Method,
+) -> axum::response::Response {
     let path = uri.path();
     if path.starts_with("/api/") || method != axum::http::Method::GET {
-        return ApiError::from(potato_core::AppError::NotFound("资源不存在".into())).into_response();
+        return ApiError::from(potato_core::AppError::NotFound("资源不存在".into()))
+            .into_response();
     }
     crate::static_files::index_html().await
 }

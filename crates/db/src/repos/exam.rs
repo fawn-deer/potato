@@ -275,9 +275,9 @@ pub async fn close(db: &DatabaseConnection, id: i32, pending_grading: bool) -> A
     active.update(db).await.map_err(map_err)
 }
 
-/// 条件更新考试状态（ticker A 阶段用）。
-pub async fn advance_if_published(db: &DatabaseConnection, id: i32) -> AppResult<()> {
-    let _ = exam::Entity::update_many()
+/// 条件更新考试状态（ticker A 阶段用）：published → ongoing，返回影响行数。
+pub async fn advance_if_published_counted(db: &DatabaseConnection, id: i32) -> AppResult<u64> {
+    let result = exam::Entity::update_many()
         .filter(exam::Column::Id.eq(id))
         .filter(exam::Column::Status.eq(ExamStatus::Published as i32))
         .set(exam::ActiveModel {
@@ -288,6 +288,12 @@ pub async fn advance_if_published(db: &DatabaseConnection, id: i32) -> AppResult
         .exec(db)
         .await
         .map_err(map_err)?;
+    Ok(result.rows_affected)
+}
+
+/// 条件更新考试状态（ticker A 阶段用）；丢弃行数，保留给不需要计数的调用方。
+pub async fn advance_if_published(db: &DatabaseConnection, id: i32) -> AppResult<()> {
+    let _ = advance_if_published_counted(db, id).await?;
     Ok(())
 }
 
@@ -502,3 +508,88 @@ pub async fn copy_candidates(
     txn.commit().await.map_err(map_err)?;
     Ok(inserted)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm_migration::MigratorTrait;
+
+    /// 建库并执行迁移。
+    async fn test_db() -> DatabaseConnection {
+        let conn = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("连接内存库");
+        potato_migration::Migrator::up(&conn, None)
+            .await
+            .expect("执行迁移");
+        conn
+    }
+
+    /// 建一场带一名考生的草稿考试。
+    async fn draft_exam(db: &DatabaseConnection) -> exam::Model {
+        let paper = super::super::paper::create(db, "状态推进测试卷", 10000)
+            .await
+            .expect("建试卷");
+        let now = chrono::Utc::now();
+        let e = create(
+            db,
+            NewExam {
+                name: "状态推进考试".to_owned(),
+                session_name: "第 1 场".to_owned(),
+                paper_id: paper.id,
+                earliest_enter_at: (now - chrono::Duration::hours(1)).to_rfc3339(),
+                latest_enter_at: (now + chrono::Duration::hours(1)).to_rfc3339(),
+                duration_minutes: 60,
+                notice: None,
+                pass_score_x100: 6000,
+                unified_password_hash: "not-used".to_owned(),
+                multi_score_strategy: None,
+            },
+        )
+        .await
+        .expect("建考试");
+        add_candidate(db, e.id, "张伟", "A001", None)
+            .await
+            .expect("加名单");
+        e
+    }
+
+    #[tokio::test]
+    async fn advance_if_published_counted_reports_rows_affected() {
+        let db = test_db().await;
+        let e = draft_exam(&db).await;
+
+        // 草稿未发布：条件不满足，影响 0 行。
+        assert_eq!(
+            advance_if_published_counted(&db, e.id).await.expect("推进草稿考试"),
+            0,
+            "未发布的考试不推进"
+        );
+        assert_eq!(
+            find_by_id(&db, e.id).await.unwrap().unwrap().status,
+            ExamStatus::Draft
+        );
+
+        publish(&db, e.id, "[]", false).await.expect("发布考试");
+
+        assert_eq!(
+            advance_if_published_counted(&db, e.id).await.expect("推进已发布考试"),
+            1,
+            "已发布考试推进为进行中，影响 1 行"
+        );
+        assert_eq!(
+            find_by_id(&db, e.id).await.unwrap().unwrap().status,
+            ExamStatus::Ongoing
+        );
+
+        assert_eq!(
+            advance_if_published_counted(&db, e.id).await.expect("重复推进"),
+            0,
+            "重复调用第二次不再影响行"
+        );
+
+        // 薄封装保持原签名，丢弃计数。
+        advance_if_published(&db, e.id).await.expect("旧接口仍可用");
+    }
+}
+

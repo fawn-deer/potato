@@ -1,6 +1,6 @@
-//! 进程内判分队列。入队操作不等待，队列满时丢弃条目并计数。
+//! 进程内判分队列。入队操作不等待，队列满或接收端关闭时丢弃条目并计数。
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
@@ -8,17 +8,28 @@ use tokio::sync::{mpsc, Mutex};
 /// 队列容量上限。
 pub const DEFAULT_QUEUE_CAPACITY: usize = 1024;
 
+/// 队列统计快照，供可观测性读取。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct QueueStats {
+    /// 当前排队等待消费的条目数。
+    pub len: usize,
+    /// 构造时指定的队列容量。
+    pub capacity: usize,
+    /// 累计丢弃的条目数。
+    pub dropped: u64,
+    /// 接收端是否已关闭（已 `drain` 并丢弃，或 worker 已退出）。
+    pub closed: bool,
+}
+
 /// 判分队列句柄。可克隆，所有克隆共享同一条目流与计数器。
 #[derive(Debug)]
 pub struct ScoreQueue {
-    /// 发送端，供 `enqueue` 使用。
+    /// 发送端，供 `enqueue` / `try_enqueue` 使用。
     tx: mpsc::Sender<i64>,
     /// 接收端占位，供 `drain` 或 `spawn_worker` 取走一次。
     rx: Arc<Mutex<Option<mpsc::Receiver<i64>>>>,
     /// 因队列满或接收端关闭而丢弃的条目数。
     dropped: Arc<AtomicU64>,
-    /// 当前排队等待消费的条目数。
-    in_queue: Arc<AtomicUsize>,
 }
 
 impl Clone for ScoreQueue {
@@ -27,7 +38,6 @@ impl Clone for ScoreQueue {
             tx: self.tx.clone(),
             rx: self.rx.clone(),
             dropped: self.dropped.clone(),
-            in_queue: self.in_queue.clone(),
         }
     }
 }
@@ -38,25 +48,19 @@ impl Default for ScoreQueue {
     }
 }
 
-/// 从队列取出的接收端。每成功接收一条，队列计数减一。
+/// 从队列取出的接收端。
 pub struct ScoreReceiver {
     /// 底层通道接收端。
     rx: mpsc::Receiver<i64>,
-    /// 排队计数的共享引用。
-    in_queue: Arc<AtomicUsize>,
 }
 
 impl ScoreReceiver {
     /// 等待并取出下一条答卷 id。
     pub async fn recv(&mut self) -> Option<i64> {
-        let item = self.rx.recv().await;
-        if item.is_some() {
-            self.in_queue.fetch_sub(1, Ordering::SeqCst);
-        }
-        item
+        self.rx.recv().await
     }
 
-    /// 取得底层接收端，调用方自行维护计数。
+    /// 取得底层接收端。
     pub fn into_inner(self) -> mpsc::Receiver<i64> {
         self.rx
     }
@@ -70,27 +74,35 @@ impl ScoreQueue {
             tx,
             rx: Arc::new(Mutex::new(Some(rx))),
             dropped: Arc::new(AtomicU64::new(0)),
-            in_queue: Arc::new(AtomicUsize::new(0)),
         }
     }
 
-    /// 尝试入队，不阻塞。成功返回 `true`；队列满或接收端关闭时计数并返回 `false`。
-    pub fn enqueue(&self, sheet_id: i64) -> bool {
+    /// 尝试入队，不阻塞。成功返回 `true`；队列满或接收端关闭时递增丢弃计数并返回 `false`。
+    ///
+    /// 调用方可以据此判断条目是否真的进入了队列，避免在丢弃时错误保留去重标记。
+    pub fn try_enqueue(&self, sheet_id: i64) -> bool {
         match self.tx.try_send(sheet_id) {
-            Ok(()) => {
-                self.in_queue.fetch_add(1, Ordering::SeqCst);
-                true
-            }
+            Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_) | mpsc::error::TrySendError::Closed(_)) => {
+                // 只在条目确实被丢弃时计数，`try_send` 的错误恰好对应一次丢弃。
                 self.dropped.fetch_add(1, Ordering::Relaxed);
                 false
             }
         }
     }
 
+    /// 尝试入队，不阻塞；返回值表示是否入队成功。
+    ///
+    /// 保留原签名供既有调用点使用，内部委托 [`try_enqueue`](Self::try_enqueue)。
+    pub fn enqueue(&self, sheet_id: i64) -> bool {
+        self.try_enqueue(sheet_id)
+    }
+
     /// 返回当前排队条目数。
     pub fn len(&self) -> usize {
-        self.in_queue.load(Ordering::SeqCst)
+        self.tx
+            .max_capacity()
+            .saturating_sub(self.tx.capacity())
     }
 
     /// 队列是否为空。
@@ -98,22 +110,34 @@ impl ScoreQueue {
         self.len() == 0
     }
 
-    /// 队列容量。
+    /// 返回队列容量（构造时指定的容量）。
     pub fn capacity(&self) -> usize {
-        self.tx.capacity()
+        self.tx.max_capacity()
     }
 
-    /// 返回被丢弃的条目数。
-    pub fn dropped_count(&self) -> u64 {
+    /// 返回累计被丢弃的条目数。
+    pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// 返回累计被丢弃的条目数（[`dropped`](Self::dropped) 的旧名，保留兼容）。
+    pub fn dropped_count(&self) -> u64 {
+        self.dropped()
+    }
+
+    /// 返回当前队列统计快照。
+    pub fn stats(&self) -> QueueStats {
+        QueueStats {
+            len: self.len(),
+            capacity: self.capacity(),
+            dropped: self.dropped(),
+            closed: self.tx.is_closed(),
+        }
     }
 
     /// 取出接收端；只能取一次。
     pub async fn drain(&self) -> Option<ScoreReceiver> {
-        self.rx.lock().await.take().map(|rx| ScoreReceiver {
-            rx,
-            in_queue: self.in_queue.clone(),
-        })
+        self.rx.lock().await.take().map(|rx| ScoreReceiver { rx })
     }
 
     /// 启动后台 worker，逐条把答卷 id 交给处理函数。
@@ -196,5 +220,44 @@ mod tests {
         got.sort_unstable();
         assert_eq!(got, vec![1, 2, 3]);
         assert_eq!(q.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn try_enqueue_counts_drop_once_and_reports_stats() {
+        let q = ScoreQueue::new(1);
+        let _rx = q.drain().await.unwrap();
+
+        assert!(q.try_enqueue(1));
+        assert!(!q.try_enqueue(2), "队列已满时第二次入队应失败");
+
+        let stats = q.stats();
+        assert_eq!(stats.len, 1);
+        assert_eq!(stats.capacity, 1);
+        assert_eq!(stats.dropped, 1, "每次真正丢弃只计一次");
+        assert!(!stats.closed);
+    }
+
+    #[tokio::test]
+    async fn dropout_is_not_double_counted() {
+        let q = ScoreQueue::new(1);
+        let _rx = q.drain().await.unwrap();
+
+        assert!(q.enqueue(1));
+        assert!(!q.enqueue(2));
+        assert!(!q.try_enqueue(3));
+
+        assert_eq!(q.dropped(), 2);
+        assert_eq!(q.stats().dropped, 2);
+    }
+
+    #[tokio::test]
+    async fn drain_then_drop_receiver_closes_stats() {
+        let q = ScoreQueue::new(2);
+        let rx = q.drain().await.unwrap();
+        drop(rx);
+
+        assert!(q.stats().closed, "接收端丢弃后队列应视为关闭");
+        assert!(!q.try_enqueue(1));
+        assert_eq!(q.stats().dropped, 1);
     }
 }

@@ -7,8 +7,8 @@ use potato_entity::{
     enums::{EventType, SheetStatus, SubmitType},
 };
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
+    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection,
+    EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, TransactionTrait,
 };
 
 use super::{map_err, new_ulid, now_rfc3339, pagination};
@@ -258,26 +258,42 @@ pub async fn list_in_progress(db: &DatabaseConnection) -> AppResult<Vec<answer_s
 }
 
 /// ticker B 阶段：超时结算（in_progress 且超时）。
+/// 交卷时间取「开始时间 + 时长」而非发现时刻，避免用时虚高；并 clamp 到当前时间。
 pub async fn settle_expired(
     db: &DatabaseConnection,
     sheet: &answer_sheet::Model,
 ) -> AppResult<bool> {
-    let started = super::parse_rfc3339(&sheet.started_at)?;
+    // started_at 非法时无法判定是否超时：只告警，不中断整批（调用方逐条容错）。
+    let started = match super::parse_rfc3339(&sheet.started_at) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(
+                sheet_id = sheet.id,
+                started_at = %sheet.started_at,
+                error = %e,
+                "答卷开始时间非法，跳过超时结算"
+            );
+            return Ok(false);
+        }
+    };
     let exam = exam::Entity::find_by_id(sheet.exam_id)
         .one(db)
         .await
         .map_err(map_err)?
         .ok_or_else(|| AppError::NotFound("考试不存在".into()))?;
     let now = chrono::Utc::now();
-    if (now - started).num_seconds() < exam.duration_minutes * 60 {
+    let deadline = started + chrono::Duration::minutes(exam.duration_minutes);
+    if now < deadline {
         return Ok(false);
     }
+    // 理论交卷时刻 = 截止时刻；保守 clamp 到当前时间（不能超过 now）。
+    let submit_at = if deadline < now { deadline } else { now }.to_rfc3339();
     let result = answer_sheet::Entity::update_many()
         .filter(answer_sheet::Column::Id.eq(sheet.id))
         .filter(answer_sheet::Column::Status.eq(SHEET_IN_PROGRESS))
         .set(answer_sheet::ActiveModel {
             status: Set(SHEET_SUBMITTED),
-            submit_at: Set(Some(now_rfc3339())),
+            submit_at: Set(Some(submit_at)),
             submit_type: Set(Some(SubmitType::Timeout)),
             ..Default::default()
         })
@@ -297,6 +313,18 @@ pub async fn list_submitted(db: &DatabaseConnection) -> AppResult<Vec<answer_she
         .map_err(map_err)
 }
 
+/// 按 id 查询仍处于待判分状态的答卷。
+pub async fn find_submitted_by_id(
+    db: &DatabaseConnection,
+    id: i32,
+) -> AppResult<Option<answer_sheet::Model>> {
+    answer_sheet::Entity::find_by_id(id)
+        .filter(answer_sheet::Column::Status.eq(SHEET_SUBMITTED))
+        .one(db)
+        .await
+        .map_err(map_err)
+}
+
 /// 列出本场答卷。
 pub async fn list_by_exam(
     db: &DatabaseConnection,
@@ -311,7 +339,7 @@ pub async fn list_by_exam(
 }
 
 /// 判分并落库：逐题算客观分，主观题留空；全部无主观题 → graded，否则 pending_grading。
-/// 失败时 score_attempts += 1，连续 3 次 → score_failed。
+/// 失败时 score_attempts 原子 +1，连续 3 次 → score_failed。
 pub async fn score_sheet(
     db: &DatabaseConnection,
     sheet_id: i32,
@@ -333,9 +361,13 @@ pub async fn score_sheet(
         let mut updates: Vec<answer_item::ActiveModel> = Vec::new();
         for item in &items {
             // 逐题按自身快照判分：自建题 question_id 为空，无法用卷面快照的 question_id 匹配。
-            let Ok(q) = serde_json::from_str::<FrozenQuestion>(&item.question_snapshot) else {
-                continue;
-            };
+            // 快照损坏不能跳过：否则整卷会按 0 分入库，必须走判分失败重试链路。
+            let q = serde_json::from_str::<FrozenQuestion>(&item.question_snapshot).map_err(|e| {
+                AppError::Internal(format!(
+                    "答卷 {} 的作答项 {} 快照解析失败: {e}",
+                    sheet.id, item.public_id
+                ))
+            })?;
             let is_subjective = q.qtype == potato_core::sampling::QuestionType::Essay;
             if is_subjective {
                 has_subjective = true;
@@ -372,13 +404,18 @@ pub async fn score_sheet(
             for ai in updates {
                 ai.update(&txn).await.map_err(map_err)?;
             }
-            let mut active: answer_sheet::ActiveModel = sheet.into();
-            active.objective_score_x100 = Set(objective);
-            active.status = Set(if has_subjective {
-                SHEET_PENDING
-            } else {
-                SHEET_GRADED
-            });
+            // 只写判分相关列，且限定仍处于待判分状态，避免覆盖并发写入的整行数据。
+            let mut active = answer_sheet::ActiveModel {
+                objective_score_x100: Set(objective),
+                status: Set(if has_subjective {
+                    SHEET_PENDING
+                } else {
+                    SHEET_GRADED
+                }),
+                score_attempts: Set(0),
+                score_error: Set(None),
+                ..Default::default()
+            };
             if !has_subjective {
                 // 总分 = 客观分；及格判定需要 pass_score
                 let exam = exam::Entity::find_by_id(exam_id)
@@ -391,19 +428,54 @@ pub async fn score_sheet(
                     active.graded_at = Set(Some(now_rfc3339()));
                 }
             }
-            active.score_error = Set(None);
-            active.update(&txn).await.map_err(map_err)?;
+            answer_sheet::Entity::update_many()
+                .filter(answer_sheet::Column::Id.eq(sheet.id))
+                .filter(answer_sheet::Column::Status.eq(SHEET_SUBMITTED))
+                .set(active)
+                .exec(&txn)
+                .await
+                .map_err(map_err)?;
             txn.commit().await.map_err(map_err)?;
         }
         Err(e) => {
-            let attempts = sheet.score_attempts + 1;
-            let mut active: answer_sheet::ActiveModel = sheet.into();
-            active.score_attempts = Set(attempts);
-            active.score_error = Set(Some(e.to_string()));
-            if attempts >= 3 {
-                active.status = Set(SHEET_FAILED);
+            // 失败计数原子 +1（不整行覆盖），并记录本次错误信息。
+            let bumped = answer_sheet::Entity::update_many()
+                .col_expr(
+                    answer_sheet::Column::ScoreAttempts,
+                    Expr::col(answer_sheet::Column::ScoreAttempts).add(1),
+                )
+                .filter(answer_sheet::Column::Id.eq(sheet.id))
+                .filter(answer_sheet::Column::Status.eq(SHEET_SUBMITTED))
+                .set(answer_sheet::ActiveModel {
+                    score_error: Set(Some(e.to_string())),
+                    ..Default::default()
+                })
+                .exec(db)
+                .await
+                .map_err(map_err)?;
+            if bumped.rows_affected == 0 {
+                // 已被其它流程改写（已判分 / 已失败），不覆盖。
+                return Ok(());
             }
-            active.update(db).await.map_err(map_err)?;
+            let attempts = answer_sheet::Entity::find_by_id(sheet.id)
+                .one(db)
+                .await
+                .map_err(map_err)?
+                .map(|s| s.score_attempts)
+                .unwrap_or(0);
+            if attempts >= 3 {
+                // 与 status = submitted 同一条件，避免覆盖已 graded 的行。
+                answer_sheet::Entity::update_many()
+                    .filter(answer_sheet::Column::Id.eq(sheet.id))
+                    .filter(answer_sheet::Column::Status.eq(SHEET_SUBMITTED))
+                    .set(answer_sheet::ActiveModel {
+                        status: Set(SHEET_FAILED),
+                        ..Default::default()
+                    })
+                    .exec(db)
+                    .await
+                    .map_err(map_err)?;
+            }
         }
     }
     Ok(())
@@ -1202,6 +1274,67 @@ mod tests {
         sheet_with_status(db, exam_id, candidate_id, SHEET_SUBMITTED, items).await
     }
 
+    /// 建一张指定状态的答卷，并指定 started_at（超时结算用）。
+    async fn sheet_started_at(
+        db: &DatabaseConnection,
+        exam_id: i32,
+        candidate_id: i32,
+        status: SheetStatus,
+        started_at: &str,
+    ) -> answer_sheet::Model {
+        answer_sheet::ActiveModel {
+            public_id: Set(new_ulid()),
+            exam_id: Set(exam_id),
+            candidate_id: Set(candidate_id),
+            paper_snapshot: Set("[]".to_owned()),
+            started_at: Set(started_at.to_owned()),
+            submit_at: Set(None),
+            submit_type: Set(None),
+            objective_score_x100: Set(0),
+            subjective_score_x100: Set(0),
+            total_score_x100: Set(0),
+            is_pass: Set(None),
+            status: Set(status),
+            score_attempts: Set(0),
+            score_error: Set(None),
+            graded_at: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("建答卷")
+    }
+
+    /// 往答卷塞一个快照非法的作答项，返回其 public_id。
+    async fn broken_snapshot_item(db: &DatabaseConnection, sheet_id: i32) -> String {
+        let public_id = new_ulid();
+        answer_item::ActiveModel {
+            public_id: Set(public_id.clone()),
+            sheet_id: Set(sheet_id),
+            question_id: Set(None),
+            question_snapshot: Set("{不是合法的题目快照".to_owned()),
+            answer: Set(Some(r#"["A"]"#.to_owned())),
+            score_x100: Set(None),
+            is_correct: Set(None),
+            graded_by: Set(None),
+            graded_at: Set(None),
+            comment: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("建非法快照作答项");
+        public_id
+    }
+
+    async fn reload_sheet(db: &DatabaseConnection, id: i32) -> answer_sheet::Model {
+        answer_sheet::Entity::find_by_id(id)
+            .one(db)
+            .await
+            .expect("查答卷")
+            .expect("答卷存在")
+    }
+
     /// 主观题快照。
     fn essay_snapshot(question_id: Option<i32>, score_x100: i64) -> FrozenQuestion {
         let mut q = radio_snapshot(question_id, score_x100);
@@ -1720,5 +1853,138 @@ mod tests {
         assert_eq!(got1.status, SHEET_GRADED);
         assert_eq!(got2.subjective_score_x100, 1000);
         assert_eq!(got2.status, SHEET_GRADED);
+    }
+
+    #[tokio::test]
+    async fn score_sheet_records_error_on_invalid_snapshot() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = submitted_sheet(&db, e.id, c.id, &[]).await;
+        let item_public_id = broken_snapshot_item(&db, sheet.id).await;
+
+        score_sheet(&db, sheet.id, "no_partial").await.expect("判分调用本身不报错");
+
+        let got = reload_sheet(&db, sheet.id).await;
+        assert_eq!(got.score_attempts, 1, "解析失败计一次尝试");
+        assert_eq!(got.status, SHEET_SUBMITTED, "未达三次仍待判分，不按 0 分入库");
+        assert_eq!(got.objective_score_x100, 0);
+        let err = got.score_error.expect("应记录错误信息");
+        assert!(err.contains("快照解析失败"), "错误应说明快照解析失败: {err}");
+        assert!(err.contains(&item_public_id), "错误应包含作答项 public_id: {err}");
+        assert!(err.contains(&sheet.id.to_string()), "错误应包含答卷 id: {err}");
+    }
+
+    #[tokio::test]
+    async fn score_sheet_marks_failed_after_three_invalid_snapshots() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = submitted_sheet(&db, e.id, c.id, &[]).await;
+        broken_snapshot_item(&db, sheet.id).await;
+
+        score_sheet(&db, sheet.id, "no_partial").await.expect("第 1 次判分");
+        assert_eq!(reload_sheet(&db, sheet.id).await.score_attempts, 1);
+        score_sheet(&db, sheet.id, "no_partial").await.expect("第 2 次判分");
+        let second = reload_sheet(&db, sheet.id).await;
+        assert_eq!(second.score_attempts, 2);
+        assert_eq!(second.status, SHEET_SUBMITTED, "两次失败仍待判分");
+        score_sheet(&db, sheet.id, "no_partial").await.expect("第 3 次判分");
+
+        let got = reload_sheet(&db, sheet.id).await;
+        assert_eq!(got.score_attempts, 3);
+        assert_eq!(got.status, SHEET_FAILED, "连续三次失败转 score_failed");
+    }
+
+    #[tokio::test]
+    async fn score_sheet_clears_attempts_on_success() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = submitted_sheet(&db, e.id, c.id, &[(radio_snapshot(None, 10000), Some(r#"["A"]"#))]).await;
+        // 模拟前两次判分失败留下的计数。
+        answer_sheet::Entity::update_many()
+            .filter(answer_sheet::Column::Id.eq(sheet.id))
+            .set(answer_sheet::ActiveModel {
+                score_attempts: Set(2),
+                score_error: Set(Some("上一次失败".to_owned())),
+                ..Default::default()
+            })
+            .exec(&db)
+            .await
+            .expect("预置失败计数");
+
+        score_sheet(&db, sheet.id, "no_partial").await.expect("判分");
+
+        let got = reload_sheet(&db, sheet.id).await;
+        assert_eq!(got.status, SHEET_GRADED);
+        assert_eq!(got.score_attempts, 0, "成功后清零尝试次数");
+        assert_eq!(got.score_error, None, "成功后清空错误信息");
+    }
+
+    #[tokio::test]
+    async fn settle_expired_uses_deadline_as_submit_at() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        super::super::exam::update(
+            &db,
+            e.id,
+            super::super::exam::ExamPatch {
+                duration_minutes: Some(10),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("改考试时长");
+        let started = chrono::Utc::now() - chrono::Duration::minutes(30);
+        let sheet = sheet_started_at(&db, e.id, c.id, SHEET_IN_PROGRESS, &started.to_rfc3339()).await;
+
+        assert!(settle_expired(&db, &sheet).await.expect("超时结算"), "超时答卷应结算");
+
+        let got = reload_sheet(&db, sheet.id).await;
+        assert_eq!(got.status, SHEET_SUBMITTED);
+        assert_eq!(got.submit_type, Some(SubmitType::Timeout));
+        let submit_at = super::super::parse_rfc3339(got.submit_at.as_deref().expect("交卷时间"))
+            .expect("交卷时间合法");
+        let now = chrono::Utc::now();
+        assert!(
+            submit_at < now - chrono::Duration::minutes(15),
+            "交卷时间取截止时刻（约 20 分钟前），不应是发现时刻: {submit_at}"
+        );
+        assert!(
+            submit_at >= started + chrono::Duration::minutes(10),
+            "交卷时间不得早于 started_at + 时长: {submit_at}"
+        );
+    }
+
+    #[tokio::test]
+    async fn settle_expired_skips_broken_started_at_without_error() {
+        let db = test_db().await;
+        let (e, c) = test_exam(&db, 6000).await;
+        let sheet = sheet_started_at(&db, e.id, c.id, SHEET_IN_PROGRESS, "不是时间").await;
+
+        assert!(
+            !settle_expired(&db, &sheet).await.expect("坏 started_at 不返回错误"),
+            "无法判定超时，按未结算处理"
+        );
+        assert_eq!(reload_sheet(&db, sheet.id).await.status, SHEET_IN_PROGRESS);
+    }
+
+    #[tokio::test]
+    async fn find_submitted_by_id_only_returns_submitted() {
+        let db = test_db().await;
+        let (e, c1) = test_exam(&db, 6000).await;
+        let c2 = extra_candidate(&db, e.id, "李四", "A002").await;
+        let c3 = extra_candidate(&db, e.id, "王五", "A003").await;
+        let submitted = submitted_sheet(&db, e.id, c1.id, &[]).await;
+        let in_progress = sheet_with_status(&db, e.id, c2.id, SHEET_IN_PROGRESS, &[]).await;
+        let pending = sheet_with_status(&db, e.id, c3.id, SHEET_PENDING, &[]).await;
+
+        let found = find_submitted_by_id(&db, submitted.id)
+            .await
+            .expect("查询待判分答卷")
+            .expect("submitted 答卷应返回");
+        assert_eq!(found.id, submitted.id);
+        assert_eq!(found.status, SHEET_SUBMITTED);
+        assert!(find_submitted_by_id(&db, in_progress.id).await.unwrap().is_none());
+        assert!(find_submitted_by_id(&db, pending.id).await.unwrap().is_none());
+        assert!(find_submitted_by_id(&db, 99999).await.unwrap().is_none());
     }
 }

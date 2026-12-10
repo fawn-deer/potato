@@ -10,9 +10,13 @@ use tokio::sync::RwLock;
 
 /// 管理端会话的有效期，8 小时。
 pub const ADMIN_SESSION_TTL: Duration = Duration::from_secs(8 * 60 * 60);
-/// 判分任务去重标记的有效期，10 分钟。
+/// 判分去重键（[`score_pending_key`]）的有效期，10 分钟。
+///
+/// 写入该键后应在判分完成时清理；入队失败时应回滚，否则答卷会被跳过。
 pub const SCORE_PENDING_TTL: Duration = Duration::from_secs(10 * 60);
 /// 后台任务租约锁的有效期，60 秒。
+///
+/// 锁持有者需在到期前续期，否则其他实例可以抢占该任务。
 pub const JOB_LOCK_TTL: Duration = Duration::from_secs(60);
 
 /// 管理端会话键前缀。
@@ -205,6 +209,12 @@ mod tests {
         assert_eq!(sess_cur_key(42), "sess:cur:42");
         assert_eq!(score_pending_key(7), "cache:score_pending:7");
         assert_eq!(job_lock_key("settle-expired"), "job:lock:settle-expired");
+    }
+
+    #[test]
+    fn ttl_constants_keep_documented_values() {
+        assert_eq!(SCORE_PENDING_TTL, Duration::from_secs(600));
+        assert_eq!(JOB_LOCK_TTL, Duration::from_secs(60));
     }
 
     #[tokio::test]
