@@ -133,8 +133,22 @@ export function ExamApp({ publicId }: { publicId?: string }) {
     loadPaper(false);
   }
 
-  function saveProgress() {
-    setExamLocal({ examUlid: ulid, attemptId: session?.attempt_id || session?.answer_sheet_public_id || '', account, marked, idx, answers });
+  function saveProgress(over: { marked?: Record<string, boolean>; idx?: number } = {}) {
+    setExamLocal({
+      examUlid: ulid,
+      attemptId: session?.attempt_id || session?.answer_sheet_public_id || '',
+      account,
+      marked: over.marked ?? marked,
+      idx: over.idx ?? idx,
+      answers,
+    });
+  }
+
+  function toggleMark() {
+    if (!cur) return;
+    const next = { ...marked, [cur.item_public_id]: !marked[cur.item_public_id] };
+    setMarked(next);
+    saveProgress({ marked: next });
   }
 
   function answer(q: ExamPaperQuestion, value: string[] | string) {
@@ -175,7 +189,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   const cur = questions[idx];
 
   return (
-    <div className="exam-wrap">
+    <div className={'exam-wrap' + (step === 'answering' ? ' answering' : '')}>
       <div className="phone">
         <div className="ph-body" id="phBody">
           {step === 'noexam' && <div className="pending">
@@ -210,7 +224,12 @@ export function ExamApp({ publicId }: { publicId?: string }) {
               </div>
             </div>
             <div className="h5-pad">
-              <span className={'q-type ' + (cur.type || cur.qtype)}>{TYPE_LABEL[(cur.type || cur.qtype) as keyof typeof TYPE_LABEL]} · {fmtScore(cur.score)} 分</span>
+              <div className="q-top">
+                <span className={'q-type ' + (cur.type || cur.qtype)}>{TYPE_LABEL[(cur.type || cur.qtype) as keyof typeof TYPE_LABEL]} · {fmtScore(cur.score)} 分</span>
+                <button className={'q-flag' + (marked[cur.item_public_id] ? ' on' : '')} onClick={toggleMark}
+                  aria-label={marked[cur.item_public_id] ? '取消标记此题' : '标记此题'}
+                  title={marked[cur.item_public_id] ? '取消标记' : '标记本题'}>⚑</button>
+              </div>
               <p className="q-stem"><span className="q-no">{idx + 1}.</span> {cur.stem}</p>
               {(cur.type || cur.qtype) === 'essay'
                 ? <>
@@ -249,18 +268,14 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           {step === 'result' && result && <ResultView result={result} passLine={entry?.pass_score || 60} />}
         </div>
         {step === 'answering' && <div className="ph-foot" id="phFoot" style={{ flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="nav-row" style={{ display: 'flex', gap: 10 }}>
             <button className="btn sec" aria-label="上一题" disabled={idx === 0}
               style={{ flex: '0 0 auto', minWidth: 52, fontSize: 16 }}
-              onClick={() => { setIdx(idx - 1); saveProgress(); }}>←</button>
-            <button className="btn sec" style={{ flex: '0 0 auto' }} onClick={() => {
-              setMarked(prev => ({ ...prev, [cur.item_public_id]: !prev[cur.item_public_id] }));
-              saveProgress();
-            }}>{marked[cur.item_public_id] ? '取消标记' : '标记'}</button>
-            <button className="btn sec" style={{ flex: '0 0 auto' }} onClick={() => setStep('sheet')}>答题卡</button>
+              onClick={() => { setIdx(idx - 1); saveProgress({ idx: idx - 1 }); }}>←</button>
+            <button className="btn sec foot-sheet" style={{ flex: 1 }} onClick={() => setStep('sheet')}>答题卡</button>
             <button className="btn sec" aria-label="下一题" disabled={idx === questions.length - 1}
               style={{ flex: '0 0 auto', minWidth: 52, fontSize: 16 }}
-              onClick={() => { setIdx(idx + 1); saveProgress(); }}>→</button>
+              onClick={() => { setIdx(idx + 1); saveProgress({ idx: idx + 1 }); }}>→</button>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
             <button className="btn sec" style={{ flex: 1 }} onClick={() => { saveProgress(); toast('进度已保存'); }}>保存</button>
@@ -268,17 +283,22 @@ export function ExamApp({ publicId }: { publicId?: string }) {
           </div>
         </div>}
       </div>
-      <aside className="aside-note">
-        <h4>考生端流程</h4>
-        <ul>
-          <li>扫码 / <code>#/e/{'{ULID}'}</code> 进入登录页</li>
-          <li>账号 + 本场统一密码，登录页不展示名单</li>
-          <li>阅读须知并勾选后开始计时</li>
-          <li>答题卡支持未答 / 已答 / 标记与跳题</li>
-          <li>交卷前二次确认未答数量</li>
-          <li>二次进入直接看成绩单，不再出现答题界面</li>
-        </ul>
-      </aside>
+      {step === 'answering' && cur && <aside className="exam-side">
+        <div className="side-card">
+          <div className={'side-clock' + (remain <= 300 ? ' low' : '')}>{fmtClock(remain)}</div>
+          <div className="side-prog">已答 {answeredCount} / {questions.length} · 第 {idx + 1} 题</div>
+        </div>
+        <div className="side-card">
+          <div className="side-title">答题卡</div>
+          <div className="side-legend">右上角小旗为标记题</div>
+          <div className="sheet-grid">
+            {questions.map((q, i) => {
+              const cls = (isAnswered(q, answers[q.item_public_id]) ? 'done ' : '') + (marked[q.item_public_id] ? 'mark ' : '') + (i === idx ? 'cur' : '');
+              return <button key={q.item_public_id} className={cls} onClick={() => { setIdx(i); saveProgress({ idx: i }); }}>{i + 1}</button>;
+            })}
+          </div>
+        </div>
+      </aside>}
       {step === 'sheet' && <SheetModal questions={questions} answers={answers} marked={marked} idx={idx} onClose={() => setStep('answering')}
         onJump={i => { setIdx(i); setStep('answering'); }}
         onSubmit={() => openSubmitModal(questions, answers, () => { setStep('answering'); doSubmit('manual'); }, () => setStep('answering'))}
