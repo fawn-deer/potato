@@ -177,7 +177,6 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   return (
     <div className="exam-wrap">
       <div className="phone">
-        {step !== 'login' && <div className="ph-status"><span>9:41</span><span>考试模式</span></div>}
         <div className="ph-body" id="phBody">
           {step === 'noexam' && <div className="pending">
             <div style={{ fontSize: 28, opacity: .4, marginBottom: 10 }}>▤</div>
@@ -356,9 +355,6 @@ function ResultView({ result, passLine }: { result: ExamResultDTO; passLine: num
       <div className={'pass ' + (isPass ? 'y' : 'n')}>{isPass ? '已达到及格线' : '未达到及格线'}（及格线 {fmtScore(result.pass_score ?? passLine)} 分）</div></div>;
   }
   return <div className="result">
-    <div className={'ok-badge' + (pending || failed ? ' pending-badge' : '')}>{pending || failed ? '⏳' : '✓'}</div>
-    <h2>{pending ? '已交卷，等待阅卷' : failed ? '成绩处理中' : '交卷成功'}</h2>
-    <p className="who">{result.exam_name} · {result.session_name} · {result.name}</p>
     {scoreBlock}
     <div className="kv">
       <div className="row"><span>考试名称</span><b>{result.exam_name}</b></div>

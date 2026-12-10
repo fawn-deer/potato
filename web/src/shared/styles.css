@@ -198,7 +198,6 @@ td b{color:var(--ink);font-weight:600}
 /* ---------- 考生端 H5 ---------- */
 .exam-wrap{display:flex;justify-content:center;padding:26px 16px 48px;gap:26px;flex-wrap:wrap;align-items:flex-start}
 .phone{width:390px;height:780px;background:#fff;border-radius:34px;box-shadow:0 24px 60px rgba(16,23,36,.18),0 0 0 9px #1b2331,0 0 0 10px #2b3546;overflow:hidden;display:flex;flex-direction:column;position:relative}
-.ph-status{height:34px;flex:0 0 34px;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-size:11.5px;color:var(--ink-2);background:#fff}
 .ph-body{flex:1;overflow-y:auto;overflow-x:hidden;background:#fff}
 .ph-body::-webkit-scrollbar{width:0}
 .ph-foot{flex:0 0 auto;border-top:1px solid var(--line);padding:10px 14px;display:flex;gap:10px;background:#fff}
@@ -239,10 +238,6 @@ td b{color:var(--ink);font-weight:600}
 .checkline{display:flex;gap:9px;align-items:flex-start;margin-top:20px;font-size:13.5px;color:var(--ink-2)}
 .checkline input{margin-top:2px;width:16px;height:16px;accent-color:var(--brand)}
 .result{padding:24px 22px 26px;text-align:center}
-.ok-badge{width:56px;height:56px;border-radius:50%;background:var(--ok-soft);color:var(--ok);display:grid;place-items:center;font-size:26px;margin:0 auto 12px}
-.pending-badge{background:var(--warn-soft);color:var(--warn)}
-.result h2{margin:0 0 4px;font-size:18px}
-.result .who{color:var(--ink-3);font-size:13px;margin:0 0 16px}
 .score-box{background:linear-gradient(135deg,#f7faff,#eef3ff);border:1px solid #e0e8fb;border-radius:16px;padding:18px;margin-bottom:14px}
 .score-box .num{font-size:46px;font-weight:800;letter-spacing:-1px;line-height:1}
 .score-box .num small{font-size:15px;font-weight:600;color:var(--ink-3);margin-left:3px}
@@ -290,7 +285,6 @@ td b{color:var(--ink);font-weight:600}
 @media (min-width:821px){
   .exam-wrap{min-height:100vh;align-items:center;justify-content:center;padding:48px 24px;background:var(--bg)}
   .phone{width:min(760px,100%);height:auto;min-height:0;max-height:none;border-radius:18px;box-shadow:var(--shadow);border:1px solid var(--line);overflow:visible;display:block}
-  .ph-status{display:none}
   .ph-body{height:auto;max-height:none;overflow:visible}
   .login-wrap{padding:56px 64px 44px}
   .login-wrap .exam-title{font-size:34px;margin-bottom:8px}
