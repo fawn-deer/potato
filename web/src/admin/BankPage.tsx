@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Alert, Button, Card, Checkbox, Col, Form, Input, InputNumber, Pagination, Popconfirm, Radio, Row,
-  Select, Space, Table, Typography, Upload, type TableColumnsType,
+  Select, Space, Table, Tag, Typography, Upload, type TableColumnsType,
 } from 'antd';
 import {
   DeleteOutlined, DownloadOutlined, EditOutlined, PlusOutlined, SearchOutlined, UploadOutlined,
@@ -31,6 +31,9 @@ export function BankPage() {
   const [questions, setQuestions] = useState<PageType<QuestionDTO>>({ items: [], total: 0, page: 1, page_size: 10 });
   const [modal, setModal] = useState<{ kind: 'bank' | 'question'; id?: string; question?: QuestionDTO } | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // 题目多选暂存区：key 为 String(q.id)，value 保留题目用于跨页展示题干
+  const [selected, setSelected] = useState<Map<string, QuestionDTO>>(new Map());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const refresh = () => setReloadKey(k => k + 1);
   useEffect(() => {
@@ -51,6 +54,48 @@ export function BankPage() {
   function selectBank(id: string) {
     setBankId(id);
     setQPage(1);
+    // 题目归属不同题库，切库时清空暂存区
+    setSelected(new Map());
+  }
+
+  const selectedIds = Array.from(selected.keys());
+
+  function changeSelection(keys: (string | number | bigint)[]) {
+    setSelected(prev => {
+      const next = new Map<string, QuestionDTO>();
+      keys.forEach(k => {
+        const id = String(k);
+        const q = prev.get(id) || questions.items.find(x => String(x.id) === id);
+        // 跨页 key 在当前页数据里找不到时用 #id 占位，题干保留已缓存内容
+        next.set(id, q || { id, type: 'radio', stem: `#${id}`, score: 0, difficulty: 'easy', options: [] });
+      });
+      return next;
+    });
+  }
+
+  function removeSelected(id: string) {
+    setSelected(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  async function deleteSelected() {
+    const ids = Array.from(selected.keys());
+    if (!ids.length) return;
+    setBulkDeleting(true);
+    try {
+      const results = await Promise.allSettled(ids.map(id => adminApi.deleteQuestion(id).run()));
+      const failed = results.filter(r => r.status === 'rejected').length;
+      const ok = ids.length - failed;
+      toast(failed ? `已删除 ${ok} 道，失败 ${failed} 道` : `已删除 ${ok} 道`);
+      setSelected(new Map());
+      refresh();
+    } finally {
+      setBulkDeleting(false);
+    }
   }
 
   function importQuestions(file: File) {
@@ -95,8 +140,11 @@ export function BankPage() {
             title="删除题目"
             description="删除后已组卷的试卷会提示题目缺失，确认删除？"
             okText="删除" okButtonProps={{ danger: true }} cancelText="取消"
-            onConfirm={() => act(adminApi.deleteQuestion(q.id).run(), '题目已删除')}
-          >
+            onConfirm={() => {
+              adminApi.deleteQuestion(q.id).run()
+                .then(() => { removeSelected(String(q.id)); toast('题目已删除'); refresh(); })
+                .catch((e: any) => toast(e.message || '操作失败'));
+            }}          >
             <Button type="link" size="small" danger>删除</Button>
           </Popconfirm>
         </Space>
@@ -183,6 +231,16 @@ export function BankPage() {
               <Button icon={<DownloadOutlined />} onClick={downloadTemplate}>下载模板</Button>
               <Button icon={<DownloadOutlined />} onClick={exportCsv}>导出题库</Button>
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setModal({ kind: 'question' })}>新增题目</Button>
+              <Popconfirm
+                title="批量删除题目"
+                description={`将删除暂存区 ${selected.size} 道题；已组卷的试卷会提示题目缺失，确认删除？`}
+                okText="删除" okButtonProps={{ danger: true }} cancelText="取消" disabled={!selected.size}
+                onConfirm={deleteSelected}
+              >
+                <Button danger icon={<DeleteOutlined />} disabled={!selected.size} loading={bulkDeleting}>
+                  批量删除{selected.size ? `（${selected.size}）` : ''}
+                </Button>
+              </Popconfirm>
             </Space>
 
             <Space wrap style={{ marginBottom: 12 }}>
@@ -199,12 +257,34 @@ export function BankPage() {
               <Text type="secondary" style={{ fontSize: 12.5 }}>筛选后 {questions.total} 道</Text>
             </Space>
 
+            {selected.size > 0 && (
+              <div style={{
+                padding: '8px 10px', background: '#fafbfd', border: '1px solid #eef1f6',
+                borderRadius: 8, marginBottom: 10,
+              }}>
+                <Space wrap size={6} align="center">
+                  <Text type="secondary" style={{ fontSize: 12.5 }}>暂存区：已选 {selected.size} 道</Text>
+                  {Array.from(selected.entries()).map(([id, q]) => (
+                    <Tag key={id} closable onClose={() => removeSelected(id)}>
+                      {(q.stem || `#${id}`).slice(0, 20)}{(q.stem || '').length > 20 ? '…' : ''}
+                    </Tag>
+                  ))}
+                  <Button type="link" size="small" onClick={() => setSelected(new Map())}>清空</Button>
+                </Space>
+              </div>
+            )}
+
             <Table<QuestionDTO>
               size="small"
               rowKey={q => String(q.id)}
               dataSource={questions.items}
               columns={questionColumns}
               pagination={false}
+              rowSelection={{
+                selectedRowKeys: selectedIds,
+                preserveSelectedRowKeys: true,
+                onChange: keys => changeSelection(keys),
+              }}
               locale={{ emptyText: <Empty>{bankId ? '该题库还没有题目' : '请先选择题库'}</Empty> }}
             />
             <div style={{ marginTop: 'auto' }}>
