@@ -15,10 +15,17 @@ RUN bun run build
 FROM rust:1.100.1-alpine AS rust-builder
 WORKDIR /build
 
-# Alpine 原生 musl 工具链 + OpenSSL（argon2/sqlx 所需）
+# Alpine 原生 musl 工具链（build-base 已含 musl-dev，显式保留无副作用）
+# 不需要 openssl-dev / openssl / pkgconfig：依赖链中无 OpenSSL（TLS 走 rustls），
+# SQLite 通过 libsqlite3-sys 的 bundled 特性用 cc 内部编译，不会走 pkg-config 探测；
+# 仅有的 -sys crate 就是 bundled 的 libsqlite3-sys，只需 C 编译器。
+# 若将来引入需要系统库的 -sys crate（如切换到 native-tls/system-openssl），再按需补装。
+# 注：reqwest 只作为 potato-api 的 dev-dependency 存在且未关闭默认特性，
+# 在 Linux 上会间接需要 openssl-dev —— 因此本镜像只构建 --bin server/job（不含
+# dev-dependencies）；若要在容器内跑 cargo test/--all-targets，需另行补装 openssl-dev。
 # 注：rust:1.100.1-alpine 基于 Alpine 3.24，宿主 target 已是 x86_64-unknown-linux-musl；
 # 保留 rustup target add（幂等，已存在则跳过）与 --target 写法，构建命令无需改动。
-RUN apk add --no-cache musl-dev build-base openssl-dev openssl pkgconfig \
+RUN apk add --no-cache musl-dev build-base \
     && rustup target add x86_64-unknown-linux-musl
 
 # 先拷贝清单，利用 Docker 层缓存预编译依赖
