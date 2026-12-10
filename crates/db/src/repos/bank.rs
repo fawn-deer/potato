@@ -18,7 +18,8 @@ pub async fn list(
     let (_, page_size, offset) = pagination(page, page_size, 8, &[8]);
     let total = question_bank::Entity::find().count(db).await.map_err(map_err)?;
     let items = question_bank::Entity::find()
-        .order_by_desc(question_bank::Column::Id)
+        .order_by_asc(question_bank::Column::CreatedAt)
+        .order_by_asc(question_bank::Column::Id)
         .limit(page_size)
         .offset(offset)
         .all(db)
