@@ -10,6 +10,12 @@ name: Release
 # 容器镜像不在这里构建，另行处理（见根目录 Dockerfile）。
 # 构建路径与本机 `just dist` 一致：跨平台目标在 ubuntu 上用 cargo-zigbuild 交叉编译
 # （linux-musl 静态、windows gnullvm 静态），darwin 目标在 macos 上原生编译。
+#
+# 作业结构按宿主平台合并（曾按目标拆成 6 个作业，工具链要装 6 遍、排队也久）：
+#   1/4  web           只构建一次前端产物，供两个 build 作业复用
+#   2/4  build-linux   ubuntu：linux-amd64 / linux-arm64 / windows-amd64 / windows-arm64
+#   3/4  build-darwin  macos：darwin-amd64 / darwin-arm64（NATIVE=1 原生编译）
+#   4/4  release       汇总 6 个归档，创建同名 Release
 on:
   push:
     tags:
@@ -38,7 +44,7 @@ env:
   ZIG_VERSION: '0.14.1'
 
 jobs:
-  # ---------- 1/3 前端产物：只构建一次，供各平台复用 ----------
+  # ---------- 1/4 前端产物：只构建一次，供各平台复用 ----------
   web:
     name: web/dist
     runs-on: ubuntu-latest
@@ -86,75 +92,53 @@ jobs:
           path: web/dist
           retention-days: 1
 
-  # ---------- 2/3 六个平台二进制包 ----------
-  build:
-    name: ${{ matrix.name }}
+  # ---------- 2/4 Linux + Windows 四个目标：一台 ubuntu 重装一次工具链全部编完 ----------
+  build-linux:
+    name: linux + windows
     needs: web
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-amd64
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-            native: '0'
-            zig: '1'
-          - name: linux-arm64
-            os: ubuntu-latest
-            target: aarch64-unknown-linux-musl
-            native: '0'
-            zig: '1'
-          - name: darwin-amd64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            native: '1'
-            zig: '0'
-          - name: darwin-arm64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            native: '1'
-            zig: '0'
-          - name: windows-amd64
-            os: ubuntu-latest
-            target: x86_64-pc-windows-gnullvm
-            native: '0'
-            zig: '1'
-          - name: windows-arm64
-            os: ubuntu-latest
-            target: aarch64-pc-windows-gnullvm
-            native: '0'
-            zig: '1'
+    runs-on: ubuntu-latest
+    env:
+      # sccache 走 Actions 缓存后端，跨运行复用编译产物（RUSTC_WRAPPER 让 cargo 用它包 rustc）
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@v4
 
-      # 安装 rustup target（等价于 rustup target add <triple>）
+      # 四个交叉目标一次装齐（等价于逐条 rustup target add <triple>）
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-pc-windows-gnullvm,aarch64-pc-windows-gnullvm
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.name }}
+          key: build-${{ runner.os }}
+          cache-on-failure: true
 
-      # zig 用官方 action 装。历史教训：0.1.0 首次发布四个 Linux/Windows 作业全挂在
-      # 安装步骤，根因是手写 tarball URL 沿用了旧命名 —— zig 从 0.14 起把发布包从
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      # zig 用官方 action 装。历史教训：0.1.0 首次发布 Linux/Windows 作业全挂在安装步骤，
+      # 根因是手写 tarball URL 沿用了旧命名 —— zig 从 0.14 起把发布包从
       # zig-<os>-<arch>-<ver> 改成了 zig-<arch>-<os>-<ver>，旧 URL 直接 404。
-      # 交给 mlugg/setup-zig 拼 URL 就不会再踩这个坑（mirror 可换国内镜像加速）。
+      # 交给 mlugg/setup-zig 拼 URL 就不会再踩这个坑（mirror 走国内镜像加速）。
       - name: 安装 zig
-        if: matrix.zig == '1'
         uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
           mirror: 'https://pkg.machengine.org/zig'
           cache-key: 'zig-${{ env.ZIG_VERSION }}'
 
+      - name: 安装 cargo-binstall
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall
+
+      # cargo-zigbuild 用预编译二进制（源码编译要几分钟且拖慢整个作业）
       - name: 安装 cargo-zigbuild
-        if: matrix.zig == '1'
         shell: bash
         run: |
           set -euo pipefail
-          cargo install cargo-zigbuild --locked --quiet
+          cargo binstall --no-confirm cargo-zigbuild \
+            || { echo "-- cargo binstall 未取到预编译包，回退源码编译" >&2; cargo install cargo-zigbuild --locked --quiet; }
           zig version
           # cargo-zigbuild 的子命令不认 --version（会以 2 退出并打印用法提示），
           # 所以两种写法都打一遍：能看到子命令行为，也能拿到确切版本号。
@@ -177,23 +161,25 @@ jobs:
       - name: 诊断：编译环境
         run: |
           set -euo pipefail
-          echo "target    = ${{ matrix.target }}"
-          echo "platform  = ${{ matrix.name }}"
-          echo "builder   = $(if [ '${{ matrix.zig }}' = '1' ]; then echo zigbuild; else echo native; fi)"
-          echo "RUSTFLAGS = ${RUSTFLAGS-<未设置>}"
+          echo "targets       = linux-amd64,linux-arm64,windows-amd64,windows-arm64"
+          echo "RUSTC_WRAPPER = ${RUSTC_WRAPPER-<未设置>}"
+          echo "RUSTFLAGS     = ${RUSTFLAGS-<未设置>}"
+          sccache --version
           rustc -V
 
-      - name: 打包（单目标，只含 server）
+      - name: 打包（4 个目标，只含 server）
         env:
           VERSION: ${{ needs.web.outputs.version }}
-          TARGETS: ${{ matrix.name }}
-          NATIVE: ${{ matrix.native }}
+          TARGETS: linux-amd64,linux-arm64,windows-amd64,windows-arm64
           WITH_BINARIES: '1'
         run: ./scripts/package.sh
 
+      # 命中率用于观察缓存是否真的生效（首次运行必然全是 miss）
+      - name: 诊断：sccache 命中率
+        if: always()
+        run: sccache --show-stats || true
+
       - name: 校验归档内容
-        env:
-          NAME: ${{ matrix.name }}
         run: |
           set -euo pipefail
           ls -lh dist/
@@ -207,8 +193,9 @@ jobs:
             for want in config.toml config.schema.json README.txt; do
               echo "$entries" | grep -qx "$want" || { echo "!! 缺少 ${want}" >&2; exit 1; }
             done
-            case "$NAME" in
-              windows-*) echo "$entries" | grep -qx 'server.exe' || { echo "!! 缺少 server.exe" >&2; exit 1; } ;;
+            # 期望的可执行文件名由归档名决定（Windows 包是 server.exe）
+            case "$f" in
+              *windows-*) echo "$entries" | grep -qx 'server.exe' || { echo "!! 缺少 server.exe" >&2; exit 1; } ;;
               *) echo "$entries" | grep -qx 'server' || { echo "!! 缺少 server" >&2; exit 1; } ;;
             esac
             if echo "$entries" | grep -qx 'job'; then
@@ -219,14 +206,96 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: potato-${{ matrix.name }}
+          name: potato-linux
           path: dist/*
           retention-days: 1
 
-  # ---------- 3/3 GitHub Release：挂 6 个归档 ----------
+  # ---------- 3/4 darwin 两个目标：macos 上原生编译（NATIVE=1 不用 zig） ----------
+  build-darwin:
+    name: darwin
+    needs: web
+    runs-on: macos-latest
+    env:
+      RUSTC_WRAPPER: sccache
+      SCCACHE_GHA_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: build-${{ runner.os }}
+          cache-on-failure: true
+
+      - uses: mozilla-actions/sccache-action@v0.0.9
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: 生成 schema 与配置模板
+        run: cargo run --quiet -p potato-api --bin gen_schema
+
+      - name: 诊断：编译环境
+        run: |
+          set -euo pipefail
+          echo "targets       = darwin-amd64,darwin-arm64（NATIVE=1 原生编译）"
+          echo "RUSTC_WRAPPER = ${RUSTC_WRAPPER-<未设置>}"
+          echo "RUSTFLAGS     = ${RUSTFLAGS-<未设置>}"
+          sccache --version
+          rustc -V
+
+      - name: 打包（2 个目标，只含 server）
+        env:
+          VERSION: ${{ needs.web.outputs.version }}
+          TARGETS: darwin-amd64,darwin-arm64
+          NATIVE: '1'
+          WITH_BINARIES: '1'
+        run: ./scripts/package.sh
+
+      - name: 诊断：sccache 命中率
+        if: always()
+        run: sccache --show-stats || true
+
+      - name: 校验归档内容
+        run: |
+          set -euo pipefail
+          ls -lh dist/
+          for f in dist/*; do
+            echo "== ${f}"
+            case "$f" in
+              *.zip) entries="$(unzip -Z1 "$f")" ;;
+              *) entries="$(tar -tzf "$f")" ;;
+            esac
+            echo "$entries"
+            for want in config.toml config.schema.json README.txt; do
+              echo "$entries" | grep -qx "$want" || { echo "!! 缺少 ${want}" >&2; exit 1; }
+            done
+            # 期望的可执行文件名由归档名决定（Windows 包是 server.exe）
+            case "$f" in
+              *windows-*) echo "$entries" | grep -qx 'server.exe' || { echo "!! 缺少 server.exe" >&2; exit 1; } ;;
+              *) echo "$entries" | grep -qx 'server' || { echo "!! 缺少 server" >&2; exit 1; } ;;
+            esac
+            if echo "$entries" | grep -qx 'job'; then
+              echo "!! job 不应进发布包" >&2
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potato-darwin
+          path: dist/*
+          retention-days: 1
+
+  # ---------- 4/4 GitHub Release：挂 6 个归档 ----------
   release:
     name: release v${{ needs.web.outputs.version }}
-    needs: [web, build]
+    needs: [web, build-linux, build-darwin]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
