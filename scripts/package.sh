@@ -305,20 +305,28 @@ record() { # target platform mode status size note
 }
 
 # ---------- 阶段 2：编译 ----------
+# Windows gnullvm：rustc 自带的 self-contained 目录不含 libunwind，
+# 需显式链接 zig(mingw) 提供的 libunwind，否则报 _Unwind_* 未定义。
+# 判断只看 target triple、不看宿主平台 —— ubuntu 上交叉编译到 windows 时同样生效。
+run_build() { # target cmd...
+  local target="$1"
+  shift
+  if [[ "$target" == *windows* ]]; then
+    local flags="${RUSTFLAGS:-} -C link-arg=-lunwind"
+    echo "-- RUSTFLAGS（${target}）：${flags}"
+    env RUSTFLAGS="$flags" "$@"
+  else
+    echo "-- RUSTFLAGS（${target}）：${RUSTFLAGS:-<未设置>}"
+    "$@"
+  fi
+}
+
 build_server() { # target builder
   local target="$1" builder="$2"
-  local -a cmd
   if [[ "$builder" == "native" ]]; then
-    cmd=(cargo build --release --target "$target" -p potato-api --bin server)
+    run_build "$target" cargo build --release --target "$target" -p potato-api --bin server
   else
-    cmd=(cargo zigbuild --release --target "$target" -p potato-api --bin server)
-  fi
-  # Windows gnullvm：rustc 自带的 self-contained 目录不含 libunwind，
-  # 需显式链接 zig(mingw) 提供的 libunwind，否则报 _Unwind_* 未定义。
-  if [[ "$target" == *windows* ]]; then
-    env RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-lunwind" "${cmd[@]}"
-  else
-    "${cmd[@]}"
+    run_build "$target" cargo zigbuild --release --target "$target" -p potato-api --bin server
   fi
 }
 
@@ -337,7 +345,7 @@ compile_target() { # idx target platform ext builder
     # aarch64-apple-darwin 用原生 cargo 链接失败时回退 zigbuild
     if [[ "$builder" == "native" ]] && [[ $have_zig -eq 1 && $have_zigbuild -eq 1 ]]; then
       echo "-- 原生编译 $target 失败，回退 cargo zigbuild" >&2
-      if ! cargo zigbuild --release --target "$target" -p potato-api --bin server 2>&1 | tail -n 40; then
+      if ! run_build "$target" cargo zigbuild --release --target "$target" -p potato-api --bin server 2>&1 | tail -n 40; then
         C_STATUS[$idx]="failed"
         C_DETAIL[$idx]="cargo build 与 cargo zigbuild 均失败（见上方日志）"
         return 0

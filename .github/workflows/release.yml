@@ -137,17 +137,30 @@ jobs:
         with:
           key: ${{ matrix.name }}
 
-      - name: 安装 zig 与 cargo-zigbuild
+      # zig 用官方 action 装。历史教训：0.1.0 首次发布四个 Linux/Windows 作业全挂在
+      # 安装步骤，根因是手写 tarball URL 沿用了旧命名 —— zig 从 0.14 起把发布包从
+      # zig-<os>-<arch>-<ver> 改成了 zig-<arch>-<os>-<ver>，旧 URL 直接 404。
+      # 交给 mlugg/setup-zig 拼 URL 就不会再踩这个坑（mirror 可换国内镜像加速）。
+      - name: 安装 zig
         if: matrix.zig == '1'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          mirror: 'https://pkg.machengine.org/zig'
+          cache-key: 'zig-${{ env.ZIG_VERSION }}'
+
+      - name: 安装 cargo-zigbuild
+        if: matrix.zig == '1'
+        shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-linux-x86_64-${ZIG_VERSION}.tar.xz" -o /tmp/zig.tar.xz
-          sudo mkdir -p /opt/zig
-          sudo tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1
-          sudo ln -sf /opt/zig/zig /usr/local/bin/zig
+          cargo install cargo-zigbuild --locked --quiet
           zig version
-          cargo install cargo-zigbuild --locked
-          cargo zigbuild --help >/dev/null
+          # cargo-zigbuild 的子命令不认 --version（会以 2 退出并打印用法提示），
+          # 所以两种写法都打一遍：能看到子命令行为，也能拿到确切版本号。
+          cargo zigbuild --version || echo "-- cargo zigbuild 子命令不支持 --version（见上方提示）"
+          cargo-zigbuild --version
+          rustc -Vv
 
       - uses: actions/download-artifact@v4
         with:
@@ -158,6 +171,17 @@ jobs:
       # config.schema.json 同源生成，两者必须一致。
       - name: 生成 schema 与配置模板
         run: cargo run --quiet -p potato-api --bin gen_schema
+
+      # 编译前留一份环境快照：windows-gnullvm 的 -lunwind 由 package.sh 按 target 注入，
+      # 这里能看出 runner 上是否已存在外部 RUSTFLAGS、有没有被覆盖。
+      - name: 诊断：编译环境
+        run: |
+          set -euo pipefail
+          echo "target    = ${{ matrix.target }}"
+          echo "platform  = ${{ matrix.name }}"
+          echo "builder   = $(if [ '${{ matrix.zig }}' = '1' ]; then echo zigbuild; else echo native; fi)"
+          echo "RUSTFLAGS = ${RUSTFLAGS-<未设置>}"
+          rustc -V
 
       - name: 打包（单目标，只含 server）
         env:
