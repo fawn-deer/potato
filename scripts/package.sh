@@ -17,6 +17,15 @@
 #   WITH_BINARIES=1（with-binaries）——逐目标交叉编译 server 并打入包内；
 #                                      即 `just dist`（默认发布入口）。
 #
+# 环境变量（全部可选，缺省行为与历史一致）：
+#   WITH_BINARIES=0|1   是否把 server 打进包（见上）。默认 0。
+#   TARGETS=<列表>      只打指定目标，逗号分隔，元素为平台标识或 rust target，
+#                       如 TARGETS=linux-amd64,darwin-arm64。缺省=全部 6 个目标。
+#   NATIVE=0|1          1 = 对「与当前宿主同平台」的目标改用 cargo build --release
+#                       --target <triple>（原生构建，不用 zigbuild）；其余目标仍走
+#                       cargo zigbuild。macOS 上 darwin 目标天然满足，Linux / Windows
+#                       宿主上对应目标同理。默认 0（全部按矩阵里的构建方式）。
+#
 # 产物输出到仓库根 dist/（已 gitignore）。
 #
 # 用法：
@@ -24,6 +33,7 @@
 #   just dist-config                 # 只打配置包，不含可执行文件（等价于默认 WITH_BINARIES=0）
 #   ./scripts/package.sh [target...] # 直连脚本：不传参数表示全部 6 个目标，且默认 schema-only
 #   WITH_BINARIES=1 ./scripts/package.sh          # 直连脚本打完整包
+#   WITH_BINARIES=1 TARGETS=linux-amd64 ./scripts/package.sh   # 只打一个目标（CI 用法）
 #
 # with-binaries 缺工具链时只跳过相关目标并提示安装命令，不影响其它目标。
 set -euo pipefail
@@ -52,7 +62,8 @@ else
 fi
 
 # 目标矩阵：rust target | 平台标识 | 归档扩展名 | 构建方式（zig / native）
-TARGETS=(
+# Windows 用 gnullvm（静态，无 MSVC 运行时 DLL 依赖；macOS / Linux 宿主都用 zig 交叉）。
+TARGET_MATRIX=(
   "x86_64-unknown-linux-musl|linux-amd64|tar.gz|zig"
   "aarch64-unknown-linux-musl|linux-arm64|tar.gz|zig"
   "x86_64-apple-darwin|darwin-amd64|tar.gz|native"
@@ -60,6 +71,51 @@ TARGETS=(
   "x86_64-pc-windows-gnullvm|windows-amd64|zip|zig"
   "aarch64-pc-windows-gnullvm|windows-arm64|zip|zig"
 )
+
+# ---------- 可选环境变量 ----------
+# TARGETS：逗号分隔的目标筛选；NATIVE：同平台目标改原生构建。
+TARGETS_FILTER="${TARGETS:-}"
+NATIVE="${NATIVE:-0}"
+if [[ "$NATIVE" != "0" && "$NATIVE" != "1" ]]; then
+  echo "!! NATIVE 只能是 0 或 1（当前：${NATIVE}）" >&2
+  exit 2
+fi
+
+# 宿主平台族：用于 NATIVE=1 判断「目标是否与当前宿主同平台」。
+host_os() {
+  case "$(uname -s)" in
+    Darwin) echo darwin ;;
+    Linux) echo linux ;;
+    MINGW* | MSYS* | CYGWIN*) echo windows ;;
+    *) echo unknown ;;
+  esac
+}
+target_os() { # rust target triple
+  case "$1" in
+    *linux*) echo linux ;;
+    *apple-darwin*) echo darwin ;;
+    *windows*) echo windows ;;
+    *) echo unknown ;;
+  esac
+}
+HOST_OS="$(host_os)"
+
+# 生效矩阵：套用 NATIVE 后的 target / platform / ext / builder
+declare -a E_TARGET=() E_PLATFORM=() E_EXT=() E_BUILDER=()
+resolve_matrix() {
+  local entry target platform ext builder
+  for entry in "${TARGET_MATRIX[@]}"; do
+    IFS='|' read -r target platform ext builder <<<"$entry"
+    if [[ "$NATIVE" == "1" && "$(target_os "$target")" == "$HOST_OS" ]]; then
+      builder="native"
+    fi
+    E_TARGET+=("$target")
+    E_PLATFORM+=("$platform")
+    E_EXT+=("$ext")
+    E_BUILDER+=("$builder")
+  done
+}
+resolve_matrix
 
 # ---------- 版本号 ----------
 workspace_version() {
@@ -365,16 +421,34 @@ main() {
 
   echo "==> 版本：${VERSION}"
   echo "==> 模式：${MODE}（${MODE_DESC}）"
-  echo "==> 目标数：${#TARGETS[@]}"
+  echo "==> 目标数：${#E_TARGET[@]}"
+  if [[ -n "$TARGETS_FILTER" ]]; then
+    echo "==> 目标筛选（TARGETS）：${TARGETS_FILTER}"
+  fi
+  if [[ "$NATIVE" == "1" ]]; then
+    echo "==> 原生构建（NATIVE=1）：宿主 ${HOST_OS} 对应的目标用 cargo build，其余 zigbuild"
+  fi
   echo "==> 产物目录：dist/"
   echo "==> 压缩包不会被 git 跟踪（dist/ 已忽略）"
 
-  # 选中的目标索引（支持只打某个目标）
+  # 选中的目标索引（TARGETS 环境变量 + 命令行参数，取并集；都为空表示全部）
   local -a selected=()
   local entry target platform ext builder i=0 wanted one
-  local only=("$@")
-  for entry in "${TARGETS[@]}"; do
-    IFS='|' read -r target platform ext builder <<<"$entry"
+  local -a only=("$@")
+  if [[ -n "$TARGETS_FILTER" ]]; then
+    local -a from_env=()
+    IFS=',' read -r -a from_env <<<"$TARGETS_FILTER"
+    local item
+    for item in "${from_env[@]}"; do
+      # 去掉可能的首尾空格
+      item="${item#"${item%%[![:space:]]*}"}"
+      item="${item%"${item##*[![:space:]]}"}"
+      if [[ -n "$item" ]]; then only+=("$item"); fi
+    done
+  fi
+  for entry in "${E_TARGET[@]}"; do
+    target="${E_TARGET[$i]}"
+    platform="${E_PLATFORM[$i]}"
     if (( ${#only[@]} > 0 )); then
       wanted=0
       for one in "${only[@]}"; do
@@ -385,6 +459,12 @@ main() {
     selected+=("$i")
     i=$((i + 1))
   done
+  if (( ${#selected[@]} == 0 )); then
+    echo "!! TARGETS / 参数没有匹配到任何目标：${only[*]:-<空>}" >&2
+    echo "-- 可用平台标识：${E_PLATFORM[*]}" >&2
+    return 1
+  fi
+  echo "==> 本次目标数：${#selected[@]}"
 
   # ---------- 阶段 1/3 ----------
   echo
@@ -399,7 +479,10 @@ main() {
     echo "==> 只编译 server（逐目标）；未编译 job（按发布约定不进包）"
     ensure_web_dist
     for idx in "${selected[@]}"; do
-      IFS='|' read -r target platform ext builder <<<"${TARGETS[$idx]}"
+      target="${E_TARGET[$idx]}"
+      platform="${E_PLATFORM[$idx]}"
+      ext="${E_EXT[$idx]}"
+      builder="${E_BUILDER[$idx]}"
       compile_target "$idx" "$target" "$platform" "$ext" "$builder"
     done
     for idx in "${!C_STATUS[@]}"; do
@@ -411,7 +494,7 @@ main() {
     done
     echo "-- 编译汇总：成功 ${ok} / 跳过 ${skipped} / 失败 ${failed}"
     for idx in "${!C_STATUS[@]}"; do
-      IFS='|' read -r target platform ext builder <<<"${TARGETS[$idx]}"
+      platform="${E_PLATFORM[$idx]}"
       printf '   %-12s %-8s %s\n' "$platform" "${C_STATUS[$idx]}" "${C_DETAIL[$idx]}"
     done
     echo "-- 仅编译 server；未编译 job（按发布约定不进包）"
@@ -427,7 +510,9 @@ main() {
   echo
   echo "=== 阶段 3/3：打包 ==="
   for idx in "${selected[@]}"; do
-    IFS='|' read -r target platform ext builder <<<"${TARGETS[$idx]}"
+    target="${E_TARGET[$idx]}"
+    platform="${E_PLATFORM[$idx]}"
+    ext="${E_EXT[$idx]}"
     echo "==> 打包 ${platform}"
     package_target "$idx" "$target" "$platform" "$ext"
   done
