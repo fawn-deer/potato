@@ -2,9 +2,17 @@ name: Release
 
 # 发布流水线：6 平台原生 server 二进制包 + GitHub Release。
 #
-# 触发：
-#   - push tag v*：版本号取 tag 去掉 v 前缀，自动创建同名 Release
-#   - workflow_dispatch：手动补发，版本号取输入值（留空则取 tag；非 tag 触发时用 0.1.0）
+# 触发（**推荐第一种**）：
+#   - 默认分支 master 上的 workflow_dispatch：版本号取输入值；留空时回退到仓库
+#     Cargo.toml 的 [workspace.package] version。Release 用 tag_name = v<版本号>，
+#     同名 tag / Release 已存在时复用并更新（不会报错）。
+#   - push tag v*：兼容入口，版本号取 tag 去掉 v 前缀，自动创建同名 Release。
+#
+# 为什么发版走默认分支 dispatch，而不是打 tag 再推：
+#   GitHub Actions 的缓存按 ref 做 scope 隔离。tag 运行产生的缓存挂在
+#   refs/tags/v* 这个伪 scope 下，master 上的运行读不到，反之亦然；而在默认分支
+#   触发的运行产生的缓存，才能被其它 ref 复用。所以「打 tag 发版」等于每次都换
+#   一套缓存 scope，发版永远吃不到热缓存 —— 日常发版请走 master + workflow_dispatch。
 #
 # 只产出原生二进制发布包（linux / darwin / windows × amd64 / arm64，只含 server）；
 # 容器镜像不在这里构建，另行处理（见根目录 Dockerfile）。
@@ -23,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号（如 0.1.0，不带 v 前缀）；留空时取 tag，非 tag 触发则用 0.1.0'
+        description: '版本号（如 0.1.0，不带 v 前缀）；留空时取 tag，非 tag 触发则取 Cargo.toml 的 workspace 版本'
         required: false
         type: string
         default: ''
@@ -36,14 +44,14 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# 这里不要放任何 CARGO_* 变量：Swatinem/rust-cache 会把 CARGO_* 计入缓存 key，
+# 工作流级动一个 CARGO_* 就会让全部历史缓存作废（key 前缀整体变化，等于每次冷启动）。
+# 与某个步骤强相关的 CARGO_* 版本号就近写到该步骤的 step 级 env。
 env:
-  CARGO_TERM_COLOR: always
   # 与 Dockerfile 的 oven/bun:1.4.5 保持一致
   BUN_VERSION: '1.4.5'
   # 与本机一致（cargo-zigbuild 交叉编译 linux / windows 目标）
   ZIG_VERSION: '0.14.1'
-  # zigbuild 版本固定，避免上游升级后悄悄抬高 zig 版本要求（0.24.1 与 zig 0.14.1 配套）
-  CARGO_ZIGBUILD_VERSION: '0.24.1'
   # 兜底：Node20 运行时已废弃（2026-04 EOL，2026-09-23 runner 移除），
   # 强制所有 JS action 走 Node24。本文件里的 action 已逐个核实过 using 不是 node20，
   # 这一行只为拦住将来新增/回退到旧版本的 action。
@@ -72,7 +80,22 @@ jobs:
             if [ "$REF_TYPE" = "tag" ]; then
               v="${REF_NAME#v}"
             else
-              v="0.1.0"
+              # dispatch 留空：回退到 Cargo.toml 的 [workspace.package] version，
+              # 版本号只有一个来源，不在这里重复维护。
+              v="$(awk '
+                /^\[workspace\.package\]$/ { inp = 1; next }
+                /^\[/ { inp = 0 }
+                inp && /^version[[:space:]]*=/ {
+                  sub(/^version[[:space:]]*=[[:space:]]*"/, "")
+                  sub(/".*$/, "")
+                  print
+                  exit
+                }
+              ' Cargo.toml)"
+              if [ -z "$v" ]; then
+                echo "!! 未能从 Cargo.toml 读到 [workspace.package] version" >&2
+                exit 1
+              fi
             fi
           fi
           if ! printf '%s' "$v" | grep -Eq '^[0-9A-Za-z][0-9A-Za-z._-]*$'; then
@@ -103,10 +126,6 @@ jobs:
     name: linux + windows
     needs: web
     runs-on: ubuntu-latest
-    env:
-      # sccache 走 Actions 缓存后端，跨运行复用编译产物（RUSTC_WRAPPER 让 cargo 用它包 rustc）
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@v5
 
@@ -115,12 +134,12 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-pc-windows-gnullvm,aarch64-pc-windows-gnullvm
 
+      # 唯一缓存层就是 rust-cache（恢复整个 target/）。不叠加编译器级缓存包装器：
+      # 热缓存下编译请求只剩 27~45 次，额外收益很小，却要占数 GB 的 10GB 缓存配额。
+      # 不开 cache-on-failure：失败运行也写缓存，容易把热缓存挤掉。
       - uses: Swatinem/rust-cache@v2
         with:
           key: build-${{ runner.os }}
-          cache-on-failure: true
-
-      - uses: mozilla-actions/sccache-action@v0.0.11
 
       # zig 用纯 shell 安装，不再走 JS action：mlugg/setup-zig 连最新的 v2.2.1 都还是
       # node20 运行时，Node20 已废弃（2026-09-23 起 runner 直接移除），只能自己装。
@@ -209,10 +228,15 @@ jobs:
         with:
           tool: cargo-binstall
 
-      # cargo-zigbuild 用预编译二进制（源码编译要几分钟且拖慢整个作业）；
-      # 版本固定，避免上游升级后把 zig 版本要求抬到 runner 上的 0.14.1 之上。
+      # cargo-zigbuild 用预编译二进制（源码编译要几分钟且拖慢整个作业）。
+      # 版本号固定在**步骤级** env：如果上提到工作流 env，CARGO_* 会进 rust-cache
+      # 的 key，任何无关改动都会让全部缓存作废。
+      # 固定版本的用意：避免上游升级后把 zig 版本要求抬到 runner 上的 0.14.1 之上。
       - name: 安装 cargo-zigbuild
         shell: bash
+        env:
+          CARGO_TERM_COLOR: always
+          CARGO_ZIGBUILD_VERSION: '0.24.1'
         run: |
           set -euo pipefail
           cargo binstall --no-confirm "cargo-zigbuild@${CARGO_ZIGBUILD_VERSION}" \
@@ -232,6 +256,8 @@ jobs:
       # 包内的 config.toml 就是这里生成的 deploy/config.example.toml（全注释模板），
       # config.schema.json 同源生成，两者必须一致。
       - name: 生成 schema 与配置模板
+        env:
+          CARGO_TERM_COLOR: always
         run: cargo run --quiet -p potato-api --bin gen_schema
 
       # 编译前留一份环境快照：windows-gnullvm 的 -lunwind 由 package.sh 按 target 注入，
@@ -239,23 +265,17 @@ jobs:
       - name: 诊断：编译环境
         run: |
           set -euo pipefail
-          echo "targets       = linux-amd64,linux-arm64,windows-amd64,windows-arm64"
-          echo "RUSTC_WRAPPER = ${RUSTC_WRAPPER-<未设置>}"
-          echo "RUSTFLAGS     = ${RUSTFLAGS-<未设置>}"
-          sccache --version
+          echo "targets   = linux-amd64,linux-arm64,windows-amd64,windows-arm64"
+          echo "RUSTFLAGS = ${RUSTFLAGS-<未设置>}"
           rustc -V
 
       - name: 打包（4 个目标，只含 server）
         env:
+          CARGO_TERM_COLOR: always
           VERSION: ${{ needs.web.outputs.version }}
           TARGETS: linux-amd64,linux-arm64,windows-amd64,windows-arm64
           WITH_BINARIES: '1'
         run: ./scripts/package.sh
-
-      # 命中率用于观察缓存是否真的生效（首次运行必然全是 miss）
-      - name: 诊断：sccache 命中率
-        if: always()
-        run: sccache --show-stats || true
 
       - name: 校验归档内容
         run: |
@@ -293,9 +313,6 @@ jobs:
     name: darwin
     needs: web
     runs-on: macos-latest
-    env:
-      RUSTC_WRAPPER: sccache
-      SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@v5
 
@@ -303,12 +320,10 @@ jobs:
         with:
           targets: x86_64-apple-darwin,aarch64-apple-darwin
 
+      # 同 build-linux：只用 rust-cache，不叠加编译器级缓存包装器，不开 cache-on-failure。
       - uses: Swatinem/rust-cache@v2
         with:
           key: build-${{ runner.os }}
-          cache-on-failure: true
-
-      - uses: mozilla-actions/sccache-action@v0.0.11
 
       - uses: actions/download-artifact@v8
         with:
@@ -316,28 +331,25 @@ jobs:
           path: web/dist
 
       - name: 生成 schema 与配置模板
+        env:
+          CARGO_TERM_COLOR: always
         run: cargo run --quiet -p potato-api --bin gen_schema
 
       - name: 诊断：编译环境
         run: |
           set -euo pipefail
-          echo "targets       = darwin-amd64,darwin-arm64（NATIVE=1 原生编译）"
-          echo "RUSTC_WRAPPER = ${RUSTC_WRAPPER-<未设置>}"
-          echo "RUSTFLAGS     = ${RUSTFLAGS-<未设置>}"
-          sccache --version
+          echo "targets   = darwin-amd64,darwin-arm64（NATIVE=1 原生编译）"
+          echo "RUSTFLAGS = ${RUSTFLAGS-<未设置>}"
           rustc -V
 
       - name: 打包（2 个目标，只含 server）
         env:
+          CARGO_TERM_COLOR: always
           VERSION: ${{ needs.web.outputs.version }}
           TARGETS: darwin-amd64,darwin-arm64
           NATIVE: '1'
           WITH_BINARIES: '1'
         run: ./scripts/package.sh
-
-      - name: 诊断：sccache 命中率
-        if: always()
-        run: sccache --show-stats || true
 
       - name: 校验归档内容
         run: |
@@ -371,6 +383,9 @@ jobs:
           retention-days: 1
 
   # ---------- 4/4 GitHub Release：挂 6 个归档 ----------
+  # dispatch 与 tag 触发都走这里：tag_name 由版本号生成（v<version>），
+  # softprops/action-gh-release@v3 的目标 tag 已存在时复用那个 Release 并更新资产，
+  # 不会因为「tag 已存在」报错，因此重复 dispatch 同一版本是幂等的。
   release:
     name: release v${{ needs.web.outputs.version }}
     needs: [web, build-linux, build-darwin]
