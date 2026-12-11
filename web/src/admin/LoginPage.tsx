@@ -3,6 +3,7 @@ import { Alert, Button, Card, Form, Input, Spin, Typography } from 'antd';
 import { adminApi } from '../shared/api';
 import { clearAdminSid, getAdminSid, setAdminSid } from '../shared/session';
 import { toast } from '../shared/ui';
+import { BrandMark } from './BrandMark';
 
 type LoginValues = { username: string; password: string };
 
@@ -80,11 +81,7 @@ export function LoginPage() {
   return (
     <div style={SHELL}>
       <Card variant="borderless" style={CARD} styles={{ body: { padding: '32px 30px' } }}>
-        <div style={{
-          width: 52, height: 52, borderRadius: 15, background: 'var(--brand)', color: '#fff',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, fontWeight: 700,
-          marginBottom: 20,
-        }}>考</div>
+        <BrandMark size={52} iconSize={26} radius={15} style={{ marginBottom: 20 }} />
         <Typography.Title level={4} style={{ margin: '0 0 6px' }}>培训考试系统</Typography.Title>
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 24 }}>
           管理端登录 · 请用管理员账号进入

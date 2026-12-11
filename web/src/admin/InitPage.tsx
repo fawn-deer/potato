@@ -3,6 +3,7 @@ import { Alert, Button, Card, Form, Input, Spin, Typography } from 'antd';
 import { adminApi } from '../shared/api';
 import { setAdminSid } from '../shared/session';
 import { toast } from '../shared/ui';
+import { BrandMark } from './BrandMark';
 
 type InitValues = { username: string; password: string; confirm: string };
 
@@ -72,11 +73,7 @@ export function InitPage() {
   return (
     <div style={SHELL}>
       <Card variant="borderless" style={CARD} styles={{ body: { padding: '32px 30px' } }}>
-        <div style={{
-          width: 52, height: 52, borderRadius: 15, background: 'var(--brand)', color: '#fff',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, fontWeight: 700,
-          marginBottom: 20,
-        }}>考</div>
+        <BrandMark size={52} iconSize={26} radius={15} style={{ marginBottom: 20 }} />
         <Typography.Title level={4} style={{ margin: '0 0 6px' }}>系统初始化</Typography.Title>
         <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 24 }}>
           首次使用，请创建管理员账号

@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Breadcrumb, Button, Layout, Menu, Space, Typography } from 'antd';
 import {
-  DatabaseOutlined, FileTextOutlined, LogoutOutlined, ProfileOutlined, SettingOutlined, UserOutlined,
+  DatabaseOutlined, FileTextOutlined, LogoutOutlined, ProfileOutlined,
+  SettingOutlined, UserOutlined,
 } from '@ant-design/icons';
 import { adminApi, ApiError } from '../shared/api';
 import { getAdminSid, clearAdminSid } from '../shared/session';
@@ -10,9 +11,13 @@ import { ExamsPage } from './ExamsPage';
 import { BankPage } from './BankPage';
 import { PaperPage } from './PaperPage';
 import { SettingsPage } from './SettingsPage';
+import { BrandMark } from './BrandMark';
 
 /** 管理端一级导航页面。 */
 export type AdminPage = 'exam' | 'question' | 'paper' | 'settings';
+
+/** 系统名称缺省值：设置未加载或为空时展示。 */
+const DEFAULT_SYSTEM_NAME = '培训考试系统';
 
 const NAV: Array<{ key: AdminPage; icon: ReactNode; label: string }> = [
   { key: 'exam', icon: <FileTextOutlined />, label: '考试管理' },
@@ -24,6 +29,7 @@ const NAV: Array<{ key: AdminPage; icon: ReactNode; label: string }> = [
 export function AdminApp() {
   const [sid, setSid] = useState<string | null>(() => getAdminSid());
   const [username, setUser] = useState('');
+  const [systemName, setSystemName] = useState(DEFAULT_SYSTEM_NAME);
   const [page, setPage] = useState<AdminPage>('exam');
   // 子视图状态：从考试列表进入阅卷/成绩，需要保持列表页码
   const [subView, setSubView] = useState<{ kind: 'grading' | 'result'; exam: ExamDTO } | null>(null);
@@ -51,6 +57,26 @@ export function AdminApp() {
     });
   }, [sid]);
 
+  // 侧栏品牌区展示系统设置里的 system_name：会话就绪后拉取，设置保存事件与切页时同步刷新。
+  const loadSystemName = useCallback(() => {
+    adminApi.settings().run()
+      .then(s => setSystemName(s.system_name?.trim() || DEFAULT_SYSTEM_NAME))
+      // 读取失败保留已有名称；首屏失败时 state 仍是缺省值。
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!sid) return;
+    loadSystemName();
+  }, [sid, page, loadSystemName]);
+
+  useEffect(() => {
+    if (!sid) return;
+    const onSettingsUpdated = () => loadSystemName();
+    window.addEventListener('potato:settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('potato:settings-updated', onSettingsUpdated);
+  }, [sid, loadSystemName]);
+
   function doLogout() {
     adminApi.logout().run().catch(() => {}).finally(() => {
       clearAdminSid(); setSid(null); setSubView(null);
@@ -75,14 +101,15 @@ export function AdminApp() {
           background: '#fff', borderRight: '1px solid var(--line)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '18px 16px 16px', fontSize: 15 }}>
-          <span style={{
-            width: 26, height: 26, borderRadius: 8, background: 'var(--brand)', color: '#fff',
-            display: 'grid', placeItems: 'center', fontSize: 13, fontWeight: 700, flex: '0 0 auto',
-          }}>考</span>
-          <b style={{ fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {username || '培训考试系统'}
-          </b>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 16px 16px', minWidth: 0 }}>
+          <BrandMark />
+          <b
+            title={systemName}
+            style={{
+              fontSize: 15, fontWeight: 600, lineHeight: 1.25, color: 'var(--ink)',
+              minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}
+          >{systemName}</b>
         </div>
         <Menu
           mode="inline"

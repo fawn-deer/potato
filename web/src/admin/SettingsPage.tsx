@@ -73,7 +73,12 @@ export function SettingsPage() {
       allow_query: editing.allow_query,
       switch_warn_threshold: Math.max(1, Math.round(Number(editing.switch_warn_threshold))),
     }).run()
-      .then(() => { toast('配置已保存'); refresh(); })
+      .then(() => {
+        toast('配置已保存');
+        // 通知后台壳刷新侧栏品牌区的系统名称。
+        window.dispatchEvent(new CustomEvent('potato:settings-updated'));
+        refresh();
+      })
       .catch((e: any) => toast(e.message || '保存失败'))
       .finally(() => setSaving(false));
   };
