@@ -3,11 +3,10 @@
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
-use potato_core::AppError;
+use potato_core::{AppError, AppResult};
 use potato_db::repos;
 use potato_entity::answer_sheet;
 use potato_entity::exam;
-use potato_entity::exam_candidate;
 
 use crate::dto::{
     CandidateRequest, CopyCandidatesRequest, ExamRequest, GradeByPersonRequest,
@@ -191,54 +190,95 @@ pub async fn get_exam(
     ))
 }
 
-/// 全站考试统计卡片：参试人数、已交卷、待阅卷、及格率。
-pub async fn exam_stats(
-    State(state): State<AppState>,
-    _admin: Admin,
-) -> ApiResult<serde_json::Value> {
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+/// 全站考试统计卡片数据。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct ExamStatsDto {
+    /// 参试人数：存在答卷（任意状态）的考生去重数。
+    pub people: u64,
+    /// 已交卷：状态为 submitted / pending_grading / graded / score_failed 的答卷数。
+    pub submitted: u64,
+    /// 待阅卷：状态为 pending_grading 的答卷数。
+    pub pending: u64,
+    /// 及格率：graded 中 is_pass=1 的占比；无 graded 答卷时为 null。
+    pub pass_rate: Option<f64>,
+}
+
+/// 计算全站考试统计（跨所有考试，与列表筛选无关）。
+///
+/// - 参试人数只统计真正产生过答卷的考生，不把仅导入名单但从未进入考试的人算进去；
+/// - 已交卷排除 `in_progress`；
+/// - 及格率分母只取 `graded`，`is_pass` 为空的 graded 行按未及格处理。
+async fn compute_stats(db: &sea_orm::DatabaseConnection) -> AppResult<ExamStatsDto> {
+    use sea_orm::sea_query::Expr;
+    use sea_orm::{EntityTrait, ExprTrait, QuerySelect};
     let db_error = |e: sea_orm::DbErr| AppError::Internal(format!("考试统计失败: {e}"));
-    let people = exam_candidate::Entity::find()
-        .count(&state.db)
+
+    // 去重考生数：一次 count(distinct candidate_id) 覆盖全部答卷状态。
+    let people = answer_sheet::Entity::find()
+        .select_only()
+        .column_as(
+            Expr::col(answer_sheet::Column::CandidateId).count_distinct(),
+            "n",
+        )
+        .into_tuple::<i64>()
+        .one(db)
         .await
-        .map_err(db_error)?;
-    let submitted = answer_sheet::Entity::find()
-        .filter(answer_sheet::Column::Status.is_in([
-            repos::sheet::SHEET_SUBMITTED,
-            repos::sheet::SHEET_PENDING,
-            repos::sheet::SHEET_GRADED,
-            repos::sheet::SHEET_FAILED,
-        ]))
-        .count(&state.db)
-        .await
-        .map_err(db_error)?;
-    let pending = answer_sheet::Entity::find()
-        .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_PENDING))
-        .count(&state.db)
-        .await
-        .map_err(db_error)?;
-    let graded = answer_sheet::Entity::find()
-        .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_GRADED))
-        .count(&state.db)
-        .await
-        .map_err(db_error)?;
-    let passed = answer_sheet::Entity::find()
-        .filter(answer_sheet::Column::Status.eq(repos::sheet::SHEET_GRADED))
-        .filter(answer_sheet::Column::IsPass.eq(1))
-        .count(&state.db)
-        .await
-        .map_err(db_error)?;
+        .map_err(db_error)?
+        .unwrap_or(0);
+    let people = u64::try_from(people).unwrap_or(0);
+
+    // 状态 + 是否及格分组一次取回，替代原先 4 次 count。
+    let rows: Vec<(potato_entity::enums::SheetStatus, Option<i32>, i64)> =
+        answer_sheet::Entity::find()
+            .select_only()
+            .column(answer_sheet::Column::Status)
+            .column(answer_sheet::Column::IsPass)
+            .column_as(Expr::col(answer_sheet::Column::Id).count(), "n")
+            .group_by(answer_sheet::Column::Status)
+            .group_by(answer_sheet::Column::IsPass)
+            .into_tuple()
+            .all(db)
+            .await
+            .map_err(db_error)?;
+
+    let mut submitted = 0u64;
+    let mut pending = 0u64;
+    let mut graded = 0u64;
+    let mut passed = 0u64;
+    for (status, is_pass, n) in rows {
+        let n = u64::try_from(n).unwrap_or(0);
+        match status {
+            repos::sheet::SHEET_PENDING => {
+                pending += n;
+                submitted += n;
+            }
+            repos::sheet::SHEET_SUBMITTED | repos::sheet::SHEET_FAILED => submitted += n,
+            repos::sheet::SHEET_GRADED => {
+                submitted += n;
+                graded += n;
+                if is_pass == Some(1) {
+                    passed += n;
+                }
+            }
+            _ => {}
+        }
+    }
     let pass_rate = if graded == 0 {
         None
     } else {
         Some(passed as f64 / graded as f64 * 100.0)
     };
-    into_json(serde_json::json!({
-        "people": people,
-        "submitted": submitted,
-        "pending": pending,
-        "pass_rate": pass_rate,
-    }))
+    Ok(ExamStatsDto {
+        people,
+        submitted,
+        pending,
+        pass_rate,
+    })
+}
+
+/// 全站考试统计卡片：参试人数、已交卷、待阅卷、及格率。
+pub async fn exam_stats(State(state): State<AppState>, _admin: Admin) -> ApiResult<ExamStatsDto> {
+    into_json(compute_stats(&state.db).await?)
 }
 
 /// 更新考试。
@@ -864,4 +904,158 @@ pub async fn export_results(
         ],
         csv,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use potato_db::{DbConn, RunMode};
+    use potato_entity::enums::SheetStatus;
+    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+
+    /// 建一个完成迁移的内存库。
+    async fn test_db() -> sea_orm::DatabaseConnection {
+        let db = DbConn::connect_with_mode(RunMode::Standalone, "sqlite::memory:", false, false)
+            .await
+            .expect("连接内存库");
+        db.migrate().await.expect("执行迁移");
+        db.conn
+    }
+
+    /// 建一场考试与名单，返回 (考试 ID, 名单 ID 列表)。
+    async fn test_exam(db: &sea_orm::DatabaseConnection, accounts: &[&str]) -> (i32, Vec<i32>) {
+        let paper = repos::paper::create(db, "统计测试卷", 10000)
+            .await
+            .expect("建试卷");
+        let now = chrono::Utc::now();
+        let exam = repos::exam::create(
+            db,
+            repos::exam::NewExam {
+                name: "统计测试考试".to_owned(),
+                session_name: "第 1 场".to_owned(),
+                paper_id: paper.id,
+                earliest_enter_at: (now - chrono::Duration::hours(1)).to_rfc3339(),
+                latest_enter_at: (now + chrono::Duration::hours(1)).to_rfc3339(),
+                duration_minutes: 60,
+                notice: None,
+                pass_score_x100: 6000,
+                unified_password_hash: "unused".to_owned(),
+                multi_score_strategy: None,
+            },
+        )
+        .await
+        .expect("建考试");
+        let mut ids = Vec::new();
+        for account in accounts {
+            let c = repos::exam::add_candidate(db, exam.id, "考生", account, None)
+                .await
+                .expect("加名单");
+            ids.push(c.id);
+        }
+        (exam.id, ids)
+    }
+
+    /// 直接插入一张指定状态的答卷，模拟考生进入考试后的数据。
+    async fn add_sheet(
+        db: &sea_orm::DatabaseConnection,
+        exam_id: i32,
+        candidate_id: i32,
+        status: SheetStatus,
+        is_pass: Option<i32>,
+    ) {
+        answer_sheet::ActiveModel {
+            public_id: Set(potato_db::repos::new_ulid()),
+            exam_id: Set(exam_id),
+            candidate_id: Set(candidate_id),
+            paper_snapshot: Set("{}".to_owned()),
+            started_at: Set(chrono::Utc::now().to_rfc3339()),
+            submit_at: Set(None),
+            submit_type: Set(None),
+            objective_score_x100: Set(0),
+            subjective_score_x100: Set(0),
+            total_score_x100: Set(0),
+            is_pass: Set(is_pass),
+            status: Set(status),
+            score_attempts: Set(0),
+            score_error: Set(None),
+            graded_at: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("插入答卷");
+    }
+
+    #[tokio::test]
+    async fn stats_roster_without_sheets_counts_zero_people() {
+        let db = test_db().await;
+        let (_exam, _candidates) = test_exam(&db, &["A001", "A002"]).await;
+
+        let stats = compute_stats(&db).await.expect("统计");
+        assert_eq!(stats.people, 0, "只有名单没有答卷时参试人数应为 0");
+        assert_eq!(stats.submitted, 0);
+        assert_eq!(stats.pending, 0);
+        assert_eq!(stats.pass_rate, None);
+    }
+
+    #[tokio::test]
+    async fn stats_in_progress_sheet_counts_people_but_not_submitted() {
+        let db = test_db().await;
+        let (exam, candidates) = test_exam(&db, &["A001"]).await;
+        add_sheet(&db, exam, candidates[0], SheetStatus::InProgress, None).await;
+
+        let stats = compute_stats(&db).await.expect("统计");
+        assert_eq!(stats.people, 1);
+        assert_eq!(stats.submitted, 0, "作答中不应计入已交卷");
+        assert_eq!(stats.pending, 0);
+        assert_eq!(stats.pass_rate, None);
+    }
+
+    #[tokio::test]
+    async fn stats_submitted_and_pending_counts() {
+        let db = test_db().await;
+        let (exam, candidates) = test_exam(&db, &["A001", "A002", "A003"]).await;
+        add_sheet(&db, exam, candidates[0], SheetStatus::Submitted, None).await;
+        add_sheet(&db, exam, candidates[1], SheetStatus::PendingGrading, None).await;
+        add_sheet(&db, exam, candidates[2], SheetStatus::ScoreFailed, None).await;
+
+        let stats = compute_stats(&db).await.expect("统计");
+        assert_eq!(stats.people, 3);
+        assert_eq!(
+            stats.submitted, 3,
+            "已交卷含 submitted/pending/graded/failed"
+        );
+        assert_eq!(stats.pending, 1, "待阅卷只含 pending_grading");
+        assert_eq!(stats.pass_rate, None, "无 graded 答卷时及格率为空");
+    }
+
+    #[tokio::test]
+    async fn stats_pass_rate_uses_graded_only() {
+        let db = test_db().await;
+        let (exam, candidates) = test_exam(&db, &["A001", "A002", "A003"]).await;
+        add_sheet(&db, exam, candidates[0], SheetStatus::Graded, Some(1)).await;
+        add_sheet(&db, exam, candidates[1], SheetStatus::Graded, Some(0)).await;
+        // 未交卷的作答中答卷不参与及格率分母。
+        add_sheet(&db, exam, candidates[2], SheetStatus::InProgress, None).await;
+
+        let stats = compute_stats(&db).await.expect("统计");
+        assert_eq!(stats.people, 3);
+        assert_eq!(stats.submitted, 2);
+        assert_eq!(stats.pass_rate, Some(50.0));
+    }
+
+    #[tokio::test]
+    async fn stats_graded_without_is_pass_counts_as_failed() {
+        let db = test_db().await;
+        let (exam, candidates) = test_exam(&db, &["A001", "A002"]).await;
+        add_sheet(&db, exam, candidates[0], SheetStatus::Graded, Some(1)).await;
+        add_sheet(&db, exam, candidates[1], SheetStatus::Graded, None).await;
+
+        let stats = compute_stats(&db).await.expect("统计");
+        assert_eq!(
+            stats.pass_rate,
+            Some(50.0),
+            "is_pass 为空的 graded 按未及格处理"
+        );
+    }
 }

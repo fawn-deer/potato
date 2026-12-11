@@ -2,7 +2,7 @@
 
 use potato_core::{AppError, AppResult};
 use potato_entity::enums::{ExamStatus, MultiScoreStrategy, RecordStatus};
-use potato_entity::{exam, exam_candidate};
+use potato_entity::{answer_item, answer_sheet, exam, exam_candidate, exam_event};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
@@ -441,6 +441,10 @@ pub async fn add_candidate(
     active.insert(db).await.map_err(map_err)
 }
 
+/// 移除名单：同一事务内删除该考生在本场的全部关联数据。
+///
+/// 顺序：行为事件 → 作答项 → 答卷（可能多份历史/当前答卷）→ 名单。
+/// 移除名单会同时删除该考生的答卷、作答与行为事件，且不可恢复。
 pub async fn remove_candidate(db: &DatabaseConnection, exam_id: i32, cid: i32) -> AppResult<()> {
     let model = find_candidate_by_id(db, cid)
         .await?
@@ -448,10 +452,40 @@ pub async fn remove_candidate(db: &DatabaseConnection, exam_id: i32, cid: i32) -
     if model.exam_id != exam_id {
         return Err(AppError::NotFound("名单记录不属于本场考试".into()));
     }
-    exam_candidate::Entity::delete_by_id(cid)
-        .exec(db)
+    let txn = db.begin().await.map_err(map_err)?;
+    // 同一考生可能有多份历史答卷，先收集本场全部答卷 ID。
+    let sheet_ids: Vec<i32> = answer_sheet::Entity::find()
+        .select_only()
+        .column(answer_sheet::Column::Id)
+        .filter(answer_sheet::Column::ExamId.eq(exam_id))
+        .filter(answer_sheet::Column::CandidateId.eq(cid))
+        .into_tuple::<i32>()
+        .all(&txn)
         .await
         .map_err(map_err)?;
+    if !sheet_ids.is_empty() {
+        exam_event::Entity::delete_many()
+            .filter(exam_event::Column::SheetId.is_in(sheet_ids.clone()))
+            .exec(&txn)
+            .await
+            .map_err(map_err)?;
+        answer_item::Entity::delete_many()
+            .filter(answer_item::Column::SheetId.is_in(sheet_ids))
+            .exec(&txn)
+            .await
+            .map_err(map_err)?;
+    }
+    answer_sheet::Entity::delete_many()
+        .filter(answer_sheet::Column::ExamId.eq(exam_id))
+        .filter(answer_sheet::Column::CandidateId.eq(cid))
+        .exec(&txn)
+        .await
+        .map_err(map_err)?;
+    exam_candidate::Entity::delete_by_id(cid)
+        .exec(&txn)
+        .await
+        .map_err(map_err)?;
+    txn.commit().await.map_err(map_err)?;
     Ok(())
 }
 
@@ -593,6 +627,210 @@ mod tests {
 
         // 薄封装保持原签名，丢弃计数。
         advance_if_published(&db, e.id).await.expect("旧接口仍可用");
+    }
+
+    /// 建一张答卷。
+    async fn add_sheet(
+        db: &DatabaseConnection,
+        exam_id: i32,
+        candidate_id: i32,
+        status: potato_entity::enums::SheetStatus,
+    ) -> answer_sheet::Model {
+        answer_sheet::ActiveModel {
+            public_id: Set(new_ulid()),
+            exam_id: Set(exam_id),
+            candidate_id: Set(candidate_id),
+            paper_snapshot: Set("{}".to_owned()),
+            started_at: Set(now_rfc3339()),
+            submit_at: Set(None),
+            submit_type: Set(None),
+            objective_score_x100: Set(0),
+            subjective_score_x100: Set(0),
+            total_score_x100: Set(0),
+            is_pass: Set(None),
+            status: Set(status),
+            score_attempts: Set(0),
+            score_error: Set(None),
+            graded_at: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("建答卷")
+    }
+
+    /// 建一条作答项。
+    async fn add_item(db: &DatabaseConnection, sheet_id: i32) -> answer_item::Model {
+        answer_item::ActiveModel {
+            public_id: Set(new_ulid()),
+            sheet_id: Set(sheet_id),
+            question_id: Set(None),
+            question_snapshot: Set("{}".to_owned()),
+            answer: Set(None),
+            score_x100: Set(None),
+            is_correct: Set(None),
+            graded_by: Set(None),
+            graded_at: Set(None),
+            comment: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("建作答项")
+    }
+
+    /// 建一条行为事件。
+    async fn add_event(db: &DatabaseConnection, sheet_id: i32) -> exam_event::Model {
+        exam_event::ActiveModel {
+            sheet_id: Set(sheet_id),
+            event_type: Set(potato_entity::enums::EventType::Enter),
+            occurred_at: Set(now_rfc3339()),
+            detail: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("建行为事件")
+    }
+
+    /// 统计某考生在本场的答卷数。
+    async fn sheet_count(db: &DatabaseConnection, exam_id: i32, cid: i32) -> u64 {
+        answer_sheet::Entity::find()
+            .filter(answer_sheet::Column::ExamId.eq(exam_id))
+            .filter(answer_sheet::Column::CandidateId.eq(cid))
+            .count(db)
+            .await
+            .expect("统计答卷")
+    }
+
+    #[tokio::test]
+    async fn remove_candidate_deletes_sheets_items_and_events_only_for_that_candidate() {
+        let db = test_db().await;
+        let e = draft_exam(&db).await;
+        let removed = find_candidate(&db, e.id, "A001")
+            .await
+            .expect("查名单")
+            .expect("名单存在");
+        let kept = add_candidate(&db, e.id, "李四", "A002", None)
+            .await
+            .expect("加第二名考生");
+
+        // 被移除考生：一张答卷 + 2 条作答项 + 2 条事件。
+        let removed_sheet = add_sheet(
+            &db,
+            e.id,
+            removed.id,
+            potato_entity::enums::SheetStatus::Graded,
+        )
+        .await;
+        let removed_items = vec![
+            add_item(&db, removed_sheet.id).await,
+            add_item(&db, removed_sheet.id).await,
+        ];
+        let removed_events = vec![
+            add_event(&db, removed_sheet.id).await,
+            add_event(&db, removed_sheet.id).await,
+        ];
+        // 其它考生：同样有答卷、作答项与事件，移除后必须原样保留。
+        let kept_sheet = add_sheet(
+            &db,
+            e.id,
+            kept.id,
+            potato_entity::enums::SheetStatus::Submitted,
+        )
+        .await;
+        let kept_item = add_item(&db, kept_sheet.id).await;
+        let kept_event = add_event(&db, kept_sheet.id).await;
+
+        remove_candidate(&db, e.id, removed.id)
+            .await
+            .expect("移除名单");
+
+        assert!(
+            exam_candidate::Entity::find_by_id(removed.id)
+                .one(&db)
+                .await
+                .expect("查名单")
+                .is_none(),
+            "名单记录应删除"
+        );
+        assert_eq!(sheet_count(&db, e.id, removed.id).await, 0, "答卷应删除");
+        for item in &removed_items {
+            assert!(
+                answer_item::Entity::find_by_id(item.id)
+                    .one(&db)
+                    .await
+                    .expect("查作答项")
+                    .is_none(),
+                "作答项应删除"
+            );
+        }
+        for event in &removed_events {
+            assert!(
+                exam_event::Entity::find_by_id(event.id)
+                    .one(&db)
+                    .await
+                    .expect("查行为事件")
+                    .is_none(),
+                "行为事件应删除"
+            );
+        }
+
+        assert!(
+            exam_candidate::Entity::find_by_id(kept.id)
+                .one(&db)
+                .await
+                .expect("查名单")
+                .is_some(),
+            "其它考生名单不应受影响"
+        );
+        assert_eq!(sheet_count(&db, e.id, kept.id).await, 1, "其它考生答卷保留");
+        assert!(
+            answer_item::Entity::find_by_id(kept_item.id)
+                .one(&db)
+                .await
+                .expect("查作答项")
+                .is_some(),
+            "其它考生作答项保留"
+        );
+        assert!(
+            exam_event::Entity::find_by_id(kept_event.id)
+                .one(&db)
+                .await
+                .expect("查行为事件")
+                .is_some(),
+            "其它考生行为事件保留"
+        );
+        assert!(find_by_id(&db, e.id).await.expect("查考试").is_some(), "考试本身保留");
+    }
+
+    #[tokio::test]
+    async fn remove_candidate_missing_or_wrong_exam_returns_not_found() {
+        let db = test_db().await;
+        let e1 = draft_exam(&db).await;
+        let e2 = draft_exam(&db).await;
+        let c1 = find_candidate(&db, e1.id, "A001")
+            .await
+            .expect("查名单")
+            .expect("名单存在");
+
+        let err = remove_candidate(&db, e2.id, c1.id)
+            .await
+            .expect_err("名单不属于该考试");
+        assert!(matches!(err, AppError::NotFound(_)), "应返回 NotFound");
+
+        let err = remove_candidate(&db, e1.id, 999_999)
+            .await
+            .expect_err("名单不存在");
+        assert!(matches!(err, AppError::NotFound(_)), "应返回 NotFound");
+
+        assert!(
+            find_candidate(&db, e1.id, "A001")
+                .await
+                .expect("查名单")
+                .is_some(),
+            "校验失败时不应删除名单"
+        );
     }
 }
 

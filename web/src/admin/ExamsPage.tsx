@@ -135,10 +135,13 @@ export function ExamsPage({ page, size, kw, onStateChange, onGrading, onResult }
         </div>
       </div>
       <div className="cards">
-        <Card k="本场参试人数" v={<>{stats?.people ?? 0}<small>人</small></>} />
+        <Card k="参试人数" v={<>{stats?.people ?? 0}<small>人</small></>} />
         <Card k="已交卷" v={<>{stats?.submitted ?? 0}<small>份</small></>} />
         <Card k="待阅卷" v={<><span style={{ color: 'var(--warn)' }}>{stats?.pending ?? 0}</span><small>份</small></>} />
         <Card k="及格率" v={stats?.pass_rate == null ? '—' : <>{fmtScore(stats.pass_rate)}<small>%</small></>} />
+      </div>
+      <div className="muted" style={{ fontSize: 12.5, marginTop: -10, marginBottom: 14 }}>
+        统计范围：全部考试（不受下方筛选与搜索影响）
       </div>
       <div className="panel">
         <div className="panel-head"><b>考试列表</b><span className="muted" style={{ fontSize: 12.5 }}>按开始时间倒序</span></div>
@@ -519,7 +522,9 @@ function RosterModal({ exam, onClose, onGotoGrading }: { exam: ExamDTO; onClose:
               </Popconfirm>
             )}
             <Popconfirm title="移除考生" okText="移除" cancelText="取消" okButtonProps={{ danger: true }}
-              description={`确认从本场移除 ${c.name}？`}
+              description={c.has_sheet
+                ? '该考生已有答卷，移除后将同时删除其答卷与成绩，且不可恢复。确定移除？'
+                : '确定移除该考生？'}
               onConfirm={() => act(adminApi.deleteCandidate(exam.id, c.id).run(), '已移除')}>
               <Button type="link" size="small" danger>移除</Button>
             </Popconfirm>
