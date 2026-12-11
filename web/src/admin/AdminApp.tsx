@@ -77,6 +77,11 @@ export function AdminApp() {
     return () => window.removeEventListener('potato:settings-updated', onSettingsUpdated);
   }, [sid, loadSystemName]);
 
+  // 浏览器标签标题跟随系统名称，与侧栏品牌区保持一致。
+  useEffect(() => {
+    document.title = systemName;
+  }, [systemName]);
+
   function doLogout() {
     adminApi.logout().run().catch(() => {}).finally(() => {
       clearAdminSid(); setSid(null); setSubView(null);

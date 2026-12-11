@@ -223,6 +223,7 @@ pub fn app_router(state: AppState) -> Router {
         .route("/", get(crate::static_files::index_html))
         .route("/e/{ulid}", get(crate::static_files::index_html))
         .route("/assets/{*path}", get(crate::static_files::static_asset))
+        .route("/favicon.svg", get(crate::static_files::static_asset))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .nest("/api/admin", admin)
