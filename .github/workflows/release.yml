@@ -42,6 +42,12 @@ env:
   BUN_VERSION: '1.4.5'
   # 与本机一致（cargo-zigbuild 交叉编译 linux / windows 目标）
   ZIG_VERSION: '0.14.1'
+  # zigbuild 版本固定，避免上游升级后悄悄抬高 zig 版本要求（0.24.1 与 zig 0.14.1 配套）
+  CARGO_ZIGBUILD_VERSION: '0.24.1'
+  # 兜底：Node20 运行时已废弃（2026-04 EOL，2026-09-23 runner 移除），
+  # 强制所有 JS action 走 Node24。本文件里的 action 已逐个核实过 using 不是 node20，
+  # 这一行只为拦住将来新增/回退到旧版本的 action。
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   # ---------- 1/4 前端产物：只构建一次，供各平台复用 ----------
@@ -51,7 +57,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 解析版本号
         id: version
@@ -86,7 +92,7 @@ jobs:
           bun install --frozen-lockfile
           bun run build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: web-dist
           path: web/dist
@@ -102,7 +108,7 @@ jobs:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # 四个交叉目标一次装齐（等价于逐条 rustup target add <triple>）
       - uses: dtolnay/rust-toolchain@stable
@@ -114,31 +120,103 @@ jobs:
           key: build-${{ runner.os }}
           cache-on-failure: true
 
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
-      # zig 用官方 action 装。历史教训：0.1.0 首次发布 Linux/Windows 作业全挂在安装步骤，
+      # zig 用纯 shell 安装，不再走 JS action：mlugg/setup-zig 连最新的 v2.2.1 都还是
+      # node20 运行时，Node20 已废弃（2026-09-23 起 runner 直接移除），只能自己装。
+      # 历史教训：0.1.0 首次发布 Linux/Windows 作业全挂在安装步骤，
       # 根因是手写 tarball URL 沿用了旧命名 —— zig 从 0.14 起把发布包从
       # zig-<os>-<arch>-<ver> 改成了 zig-<arch>-<os>-<ver>，旧 URL 直接 404。
-      # 交给 mlugg/setup-zig 拼 URL 就不会再踩这个坑（mirror 走国内镜像加速）。
+      # 下面的拼法按 0.14 新命名，先走国内镜像，失败回退官方源。
+      # 不做 zig 缓存：每次约 50MB 下载，比再引入一个缓存 action 更省事也更稳。
       - name: 安装 zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-          mirror: 'https://pkg.machengine.org/zig'
-          cache-key: 'zig-${{ env.ZIG_VERSION }}'
+        shell: bash
+        env:
+          ZIG_MIRROR: 'https://pkg.machengine.org/zig'
+          ZIG_OFFICIAL: 'https://ziglang.org/download'
+        run: |
+          set -euo pipefail
+          ver="${ZIG_VERSION}"
+          case "$(uname -m)" in
+            x86_64 | amd64) arch=x86_64 ;;
+            aarch64 | arm64) arch=aarch64 ;;
+            *) echo "!! 不支持的 CPU 架构：$(uname -m)" >&2; exit 1 ;;
+          esac
+          case "$(uname -s)" in
+            Linux) os=linux ;;
+            Darwin) os=macos ;;
+            *) echo "!! 不支持的系统：$(uname -s)" >&2; exit 1 ;;
+          esac
+          # 0.14+ 命名：zig-<arch>-<os>-<ver>.tar.xz
+          pkg="zig-${arch}-${os}-${ver}.tar.xz"
+          dest="${RUNNER_TEMP}/zig"
+          rm -rf "$dest"
+          mkdir -p "$dest"
+
+          urls=(
+            "${ZIG_MIRROR}/${ver}/${pkg}"
+            "${ZIG_OFFICIAL}/${ver}/${pkg}"
+          )
+          fetched=0
+          attempts=()
+          for url in "${urls[@]}"; do
+            echo "==> 下载 zig：${url}"
+            if code="$(curl -fsSL --retry 3 --connect-timeout 20 \
+                          -o "${dest}/${pkg}" -w '%{http_code}' "$url")"; then
+              # curl 退出码为 0 也可能拿到截断文件，解压前先校验 xz 流完整性
+              if tar -tJf "${dest}/${pkg}" >/dev/null 2>&1; then
+                echo "-- HTTP ${code}，下载成功（$(du -h "${dest}/${pkg}" | awk '{print $1}')）"
+                fetched=1
+                break
+              fi
+              attempts+=("${url} => HTTP ${code}（包体损坏，xz 解压校验失败）")
+              echo "-- 包体损坏（xz 校验失败），换下一个源" >&2
+            else
+              rc=$?
+              attempts+=("${url} => HTTP ${code:-000}（curl 退出码 ${rc}）")
+              echo "-- 下载失败：HTTP ${code:-000}（curl 退出码 ${rc}），换下一个源" >&2
+            fi
+          done
+          if [[ ${fetched} -eq 0 ]]; then
+            echo "!! zig ${ver} 所有下载源均失败，两个 URL 与 HTTP 码如下：" >&2
+            printf '   %s\n' "${attempts[@]}" >&2
+            exit 1
+          fi
+
+          tar -xJf "${dest}/${pkg}" -C "$dest"
+          rm -f "${dest}/${pkg}"
+
+          # 解压后根目录形如 zig-x86_64-linux-0.14.1/，zig 可执行文件直接在里面
+          zig_bin="$(find "$dest" -maxdepth 3 -type f -name zig -print -quit)"
+          if [[ -z "$zig_bin" || ! -x "$zig_bin" ]]; then
+            echo "!! 解压后未找到可执行的 zig（${dest}）" >&2
+            find "$dest" -maxdepth 3 >&2 || true
+            exit 1
+          fi
+          zig_dir="$(cd "$(dirname "$zig_bin")" && pwd)"
+          echo "${zig_dir}" >>"$GITHUB_PATH"
+          export PATH="${zig_dir}:${PATH}"
+
+          got="$(zig version)"
+          echo "==> zig 版本：${got}（路径 ${zig_dir}）"
+          if [[ "$got" != "${ver}" ]]; then
+            echo "!! zig 版本不符：期望 ${ver}，实际 ${got}" >&2
+            exit 1
+          fi
 
       - name: 安装 cargo-binstall
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-binstall
 
-      # cargo-zigbuild 用预编译二进制（源码编译要几分钟且拖慢整个作业）
+      # cargo-zigbuild 用预编译二进制（源码编译要几分钟且拖慢整个作业）；
+      # 版本固定，避免上游升级后把 zig 版本要求抬到 runner 上的 0.14.1 之上。
       - name: 安装 cargo-zigbuild
         shell: bash
         run: |
           set -euo pipefail
-          cargo binstall --no-confirm cargo-zigbuild \
-            || { echo "-- cargo binstall 未取到预编译包，回退源码编译" >&2; cargo install cargo-zigbuild --locked --quiet; }
+          cargo binstall --no-confirm "cargo-zigbuild@${CARGO_ZIGBUILD_VERSION}" \
+            || { echo "-- cargo binstall 未取到预编译包，回退源码编译（固定版本）" >&2; cargo install cargo-zigbuild --locked --quiet --version "${CARGO_ZIGBUILD_VERSION}"; }
           zig version
           # cargo-zigbuild 的子命令不认 --version（会以 2 退出并打印用法提示），
           # 所以两种写法都打一遍：能看到子命令行为，也能拿到确切版本号。
@@ -146,7 +224,7 @@ jobs:
           cargo-zigbuild --version
           rustc -Vv
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: web-dist
           path: web/dist
@@ -204,7 +282,7 @@ jobs:
             fi
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: potato-linux
           path: dist/*
@@ -219,7 +297,7 @@ jobs:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -230,9 +308,9 @@ jobs:
           key: build-${{ runner.os }}
           cache-on-failure: true
 
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: web-dist
           path: web/dist
@@ -286,7 +364,7 @@ jobs:
             fi
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: potato-darwin
           path: dist/*
@@ -298,7 +376,7 @@ jobs:
     needs: [web, build-linux, build-darwin]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: potato-*
           path: dist
@@ -307,7 +385,7 @@ jobs:
       - name: 列出待发布文件
         run: ls -lh dist/
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.web.outputs.version }}
           name: v${{ needs.web.outputs.version }}
