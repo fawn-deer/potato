@@ -211,11 +211,20 @@ export function ExamApp({ publicId }: { publicId?: string }) {
   const answeredCount = questions.filter(q => isAnswered(q, answers[q.item_public_id])).length;
   const cur = questions[idx];
 
-  // 保存 / 交卷：移动端在底部条、PC 在右侧操作卡，两处复用同一份 JSX
-  const actionButtons = (<>
+  /** 交卷确认：三处入口（头部/底部/右侧栏/答题卡）共用同一弹窗流程。 */
+  function confirmSubmit() { openSubmitModal(questions, answers, () => doSubmit('manual'), () => {}); }
+
+  // 保存 / 交卷拆成独立片段按端组合：底部条只放保存，右侧操作卡放两枚，移动端头部放交卷。
+  const saveButton = (
     <button className="btn sec" style={{ flex: 1 }} onClick={() => { saveProgress(); toast('进度已保存'); }}>保存</button>
-    <button className="btn" style={{ flex: 1 }} onClick={() => openSubmitModal(questions, answers, () => doSubmit('manual'), () => {})}>交卷</button>
-  </>);
+  );
+  const submitButton = (
+    <button className="btn" style={{ flex: 1 }} onClick={confirmSubmit}>交卷</button>
+  );
+  // 头部那枚需独立 class 做绝对定位与 PC 隐藏
+  const headSubmitButton = (
+    <button className="btn h5-submit" onClick={confirmSubmit}>交卷</button>
+  );
 
   return (
     <div className={'exam-wrap' + (step === 'answering' ? ' answering' : '')}>
@@ -245,12 +254,13 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             </div>
           </div>}
           {step === 'answering' && cur && <div>
-            <div className="h5-head">
+            <div className="h5-head has-submit">
               <div className="t">{entry?.exam_name || entry?.name || session?.exam_name}</div><div className="s">{entry?.session_name || session?.session_name}{switches > 0 ? ` · 切屏 ${switches} 次` : ''}</div>
               <div className="timer-row">
                 <span className={'timer' + (remain <= 300 ? ' low' : '')}>{fmtClock(remain)}</span>
                 <span className="prog">已答 {answeredCount} / {questions.length} · 第 {idx + 1} 题</span>
               </div>
+              {headSubmitButton}
             </div>
             <div className="h5-pad">
               <div className="q-top">
@@ -310,7 +320,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             </button>
           </div>
           <div className="foot-actions">
-            {actionButtons}
+            {saveButton}
           </div>
         </div>}
       </div>
@@ -332,7 +342,7 @@ export function ExamApp({ publicId }: { publicId?: string }) {
             })}
           </div>
         </div>
-        <div className="side-card side-actions">{actionButtons}</div>
+        <div className="side-card side-actions">{saveButton}{submitButton}</div>
       </aside>}
       {step === 'sheet' && <SheetModal questions={questions} answers={answers} marked={marked} idx={idx} onClose={() => setStep('answering')}
         onJump={i => { setIdx(i); setStep('answering'); }}

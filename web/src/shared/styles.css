@@ -89,6 +89,9 @@ td b{color:var(--ink);font-weight:600}
 .h5-head .t{font-size:15px;font-weight:600;line-height:1.35}
 .h5-head .s{font-size:12px;color:var(--ink-3);margin-top:3px}
 .timer-row{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
+/* 移动端：交卷按钮固定在头部右上角，PC 断点内隐藏（见 @media 900px） */
+.h5-submit{position:absolute;top:11px;right:14px;min-height:40px;min-width:66px;padding:0 15px;font-size:13.5px;line-height:1;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(47,107,255,.22)}
+.h5-head.has-submit .t,.h5-head.has-submit .s{padding-right:82px}
 .timer{font-variant-numeric:tabular-nums;font-weight:700;font-size:15px;color:var(--brand);background:var(--brand-soft);padding:4px 10px;border-radius:8px}
 .timer.low{color:var(--bad);background:var(--bad-soft)}
 .prog{font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums}
@@ -197,6 +200,9 @@ td b{color:var(--ink);font-weight:600}
   .exam-wrap.answering .phone{width:min(880px,calc(100% - 344px));background:#fff;border-radius:18px;border:1px solid var(--line);box-shadow:var(--shadow)}
   .exam-side{display:flex;flex-direction:column;gap:16px;width:320px;flex:0 0 320px;position:sticky;top:0}
   .exam-side .sheet-grid{grid-template-columns:repeat(5,1fr)}
+  /* PC 双栏：交卷在右侧操作卡，头部那枚隐藏并让标题占满整行 */
+  .h5-submit{display:none}
+  .h5-head.has-submit .t,.h5-head.has-submit .s{padding-right:0}
   .exam-wrap.answering .h5-head .timer-row{display:none}
   .ph-foot .foot-sheet{display:none}
   .exam-wrap.answering .ph-foot .nav-row{gap:16px}
